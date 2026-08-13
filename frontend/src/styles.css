@@ -1,5 +1,3 @@
-@import "../../app/frontend/styles.css";
-
 .status-pill.online {
   border-color: rgba(99, 255, 154, 0.42);
 }

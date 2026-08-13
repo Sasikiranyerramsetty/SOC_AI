@@ -1,19 +1,24 @@
-from dotenv import load_dotenv
+"""Manual Gemini smoke check (not executed during pytest collection)."""
+
 from google import genai
-import os
 
-load_dotenv()
+from app.config.settings import get_settings
 
-api_key = os.getenv("GEMINI_API_KEY")
-model = os.getenv("GEMINI_MODEL")
 
-client = genai.Client(api_key=api_key)
+def main() -> int:
+    settings = get_settings()
+    if not settings.gemini_api_key:
+        print("GEMINI_API_KEY is not configured")
+        return 1
+    client = genai.Client(api_key=settings.gemini_api_key)
+    response = client.models.generate_content(
+        model=settings.gemini_model,
+        contents="Reply with exactly: Gemini API connection successful!",
+    )
+    print(f"Model Used: {settings.gemini_model}")
+    print(f"Response: {response.text}")
+    return 0
 
-response = client.models.generate_content(
-    model=model,
-    contents="Reply with exactly: Gemini API connection successful!"
-)
 
-print(f"Model Used: {model}")
-print("\nResponse:")
-print(response.text)
+if __name__ == "__main__":
+    raise SystemExit(main())

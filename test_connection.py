@@ -1,17 +1,20 @@
-from pymongo import MongoClient
-from dotenv import load_dotenv
-import os
+"""Manual MongoDB smoke check (not executed during pytest collection)."""
 
-load_dotenv()
+from app.config.database import database_manager
 
-uri = os.getenv("MONGODB_URI")
 
-print("Connecting to MongoDB...")
+def main() -> int:
+    print("Connecting to MongoDB...")
+    try:
+        database_manager.ping()
+        print("Connected successfully!")
+        return 0
+    except Exception as exc:
+        print(f"Connection failed: {exc}")
+        return 1
+    finally:
+        database_manager.close()
 
-try:
-    client = MongoClient(uri, serverSelectionTimeoutMS=5000)
-    client.admin.command("ping")
-    print("✅ Connected successfully!")
-except Exception as e:
-    print("❌ Connection failed")
-    print(e)
+
+if __name__ == "__main__":
+    raise SystemExit(main())
