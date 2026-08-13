@@ -1,0 +1,507 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-ENUM-001",
+    "rule_name": "Web Directory / Content Enumeration",
+    "description": "Detects automated directory and file enumeration (wordlist/brute-force content discovery) against public-facing web applications by identifying high-volume, high-404-rate requests from a single source IP characteristic of tools such as gobuster, dirb, dirbuster, and ffuf.",
+    "category": "Web Application Attack",
+    "severity": "Medium",
+    "confidence": "Medium",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "Web Application Firewall (WAF) logs",
+      "Application server logs (PHP-FPM, Node.js, Tomcat)",
+      "Load balancer / reverse proxy logs",
+      "CDN edge logs"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "Web Directory / Content Enumeration",
+    "severity_color": "yellow",
+    "primary_stat": "count of distinct source IPs triggering WEB-ENUM-001 per 24h",
+    "secondary_stats": [
+      "top source IPs by requests-per-minute",
+      "404 response ratio per source IP",
+      "count of requests using known enumeration tool user agents",
+      "top requested paths that returned 200/301/403 (potential hidden resource discovery)"
+    ],
+    "recommended_visualizations": [
+      "Time chart: enumeration alert volume over last 24h/7d",
+      "Top 10 table: source_ip, request_count, 404_ratio, distinct_paths",
+      "Geo map: source IP geolocation for enumeration attempts",
+      "Bar chart: enumeration tool user agent distribution"
+    ],
+    "suggested_spl": "index=web sourcetype=nginx:plus:access | bin _time span=1m | stats count as req_count dc(uri_path) as distinct_paths count(eval(status=404)) as not_found by src_ip, _time | where req_count>50 AND distinct_paths>40",
+    "drill_down_fields": ["src_ip", "uri_path", "status", "http_user_agent"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "Distinguish automated enumeration (high request rate, sequential/wordlist-like paths, mostly 404s) from normal user browsing or legitimate crawler activity",
+      "Pay close attention to any non-404 responses (200, 301, 403) returned during the enumeration burst — these indicate discovered hidden resources and raise the severity of the finding significantly",
+      "Always check for an authorized scanning/pentest exception before recommending escalation",
+      "Prefer citing specific fields (src_ip, uri_path, status, http_user_agent, request rate) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level",
+      "Reference the relevant MITRE technique (T1595.003) and tactic (TA0043) in the explanation",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically, and explicitly flag any discovered hidden resources for follow-up"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-ENUM-001, which fires when Nginx access logs show a burst of requests from a single source IP for a large number of distinct, sequential, or wordlist-derived paths in a short time window — the signature of automated content-discovery tools such as gobuster, dirb, dirbuster, ffuf, or feroxbuster. It maps to MITRE ATT&CK T1595.003 (Active Scanning: Wordlist Scanning) under tactic TA0043 (Reconnaissance). This rule is generally lower severity than exploitation rules because enumeration alone does not compromise the application, but it is an important early-warning signal that frequently precedes targeted exploitation (e.g., WEB-DIR-001, WEB-SHELL-001) once a hidden or sensitive resource is discovered. When an analyst or AI system reviews an alert matched to this rule, the most important task is to check whether any of the enumerated paths returned a non-404 status (200/301/403), since that indicates the attacker successfully discovered a real resource that may warrant its own investigation. Use the investigation_steps, analyst_questions, and response_actions sections to drive the next actions.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0043",
+      "name": "Reconnaissance",
+      "description": "The adversary is trying to gather information they can use to plan future operations. Reconnaissance consists of techniques that involve adversaries actively or passively gathering information that can be used to support targeting."
+    },
+    "technique": {
+      "id": "T1595.003",
+      "name": "Active Scanning: Wordlist Scanning",
+      "description": "Adversaries may iteratively probe infrastructure using brute-forcing and crawling techniques utilizing lists of directories, files, installed software, or cloud objects to help create a resource map of a target. This can include use of tools that will submit combinations of common username/password lists or well-known/common paths to identify hidden content and functionality.",
+      "url": "https://attack.mitre.org/techniques/T1595/003/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1190",
+        "name": "Exploit Public-Facing Application",
+        "relevance": "Enumeration frequently precedes exploitation once a hidden or vulnerable resource (admin panel, backup file, debug endpoint) is discovered."
+      },
+      {
+        "id": "T1083",
+        "name": "File and Directory Discovery",
+        "relevance": "Post-authentication or on already-accessible file systems, discovery of directories/files is the internal analogue of external wordlist scanning."
+      },
+      {
+        "id": "T1592",
+        "name": "Gather Victim Host Information",
+        "relevance": "Discovered technology-specific paths (e.g., /wp-admin, /phpmyadmin) help fingerprint the software stack in use."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-200",
+        "name": "Exposure of Sensitive Information to an Unauthorized Actor"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-ENUM-001 - Web Directory/Content Enumeration Detected",
+    "search": "index=web sourcetype=nginx:plus:access | bin _time span=1m | stats count as req_count dc(uri_path) as distinct_paths count(eval(status=404)) as not_found_count values(http_user_agent) as user_agents by src_ip, _time | eval not_found_ratio=round(not_found_count/req_count,2) | where req_count>50 AND distinct_paths>40 AND not_found_ratio>0.7",
+    "schedule": "*/5 * * * * (every 5 minutes)",
+    "earliest_latest": "earliest=-5m latest=now",
+    "throttling": "Suppress duplicate alerts for the same src_ip for 60 minutes to reduce noise from long-running scans",
+    "alert_action": "Notable event in Splunk ES; severity mapped to Medium (auto-escalate to High if any non-404 response is present in the burst); assign to SOC Tier 1 queue",
+    "risk_score_contribution": 45,
+    "required_lookups": ["known_scanner_ips.csv (allow-list of authorized pentest/scanner source IPs)"]
+  },
+
+  "attack_description": "Web Directory/Content Enumeration is the automated process of sending a large volume of HTTP requests for common or wordlist-derived file and directory names (e.g., /admin, /backup.zip, /.git/config, /phpmyadmin) in order to discover hidden, unlinked, or forgotten resources on a public-facing web application. While enumeration itself does not directly compromise a system, it is a reconnaissance technique used to build a map of the application's attack surface, frequently surfacing exposed admin panels, debug endpoints, backup files, or source control directories that are then targeted for exploitation.",
+
+  "attack_objective": [
+    "Discover hidden or unlinked administrative interfaces (e.g., /admin, /wp-admin, /manager)",
+    "Identify backup, configuration, or source control artifacts left accessible (e.g., .git/, .env, backup.sql, config.php.bak)",
+    "Fingerprint the underlying technology stack via technology-specific paths (e.g., /phpmyadmin, /solr, /actuator)",
+    "Enumerate API endpoints not referenced in public documentation or client-side code",
+    "Build a target list of discovered resources for follow-on exploitation (traversal, injection, authentication bypass)",
+    "Identify debug/diagnostic endpoints that may leak stack traces, environment variables, or version information"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers run automated content-discovery tools against the target host, iterating through wordlists at high speed, then manually investigate any non-404 responses.",
+    "typical_sequence": [
+      "Attacker selects or customizes a wordlist (common.txt, raft-large-files.txt, technology-specific lists) based on the fingerprinted platform",
+      "Automated tool (gobuster, dirb, dirbuster, ffuf, feroxbuster) issues a high rate of GET/HEAD requests for each wordlist entry against the target host",
+      "Tool filters responses by status code and/or content length to flag potential hits (non-404, or 403 which may still indicate existence)",
+      "Attacker manually reviews flagged hits to determine if a resource is genuinely accessible or interesting (admin panel, backup file, API route)",
+      "Attacker may re-run enumeration recursively against discovered directories to map deeper content",
+      "Discovered resources are handed off to targeted exploitation (e.g., attempting default credentials on an admin panel, or path traversal against a discovered file-serving endpoint)"
+    ],
+    "tooling_commonly_observed": [
+      "gobuster (distinctive User-Agent 'gobuster/3.x' unless customized)",
+      "dirb / dirbuster",
+      "ffuf",
+      "feroxbuster",
+      "wfuzz",
+      "Burp Suite Intruder / Content Discovery"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker fingerprints the target's web server and technology stack to select an appropriate wordlist for enumeration."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker configures a content-discovery tool with the chosen wordlist, thread count, and response filters."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "The tool issues a high volume of sequential HTTP requests for wordlist entries against the target application."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "Enumeration itself is reconnaissance rather than exploitation; 'success' here means discovery of a resource that will be exploited in a subsequent stage/technique."
+    },
+    {
+      "stage": "Installation",
+      "detail": "Not applicable directly to this technique; installation occurs only if a discovered resource (e.g., an exposed upload endpoint) is later exploited."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "Not applicable directly; C2 is established only after a follow-on exploitation technique succeeds using a resource discovered during enumeration."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "The immediate objective is a resource map / target list; the ultimate objective (data theft, RCE) is achieved via chained exploitation of discovered resources."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Source IP 192.0.2.150 begins issuing GET requests at a rate of ~15 requests/second against sequential wordlist entries (/admin, /backup, /.git, /config, ...)."
+    },
+    {
+      "time_offset": "T+0:00:30",
+      "event": "Over 450 distinct paths requested within 30 seconds, 97% returning HTTP 404 (classic enumeration signature)."
+    },
+    {
+      "time_offset": "T+0:00:45",
+      "event": "Request for /.git/config returns HTTP 200, indicating an exposed source control directory."
+    },
+    {
+      "time_offset": "T+0:01:10",
+      "event": "Source IP begins issuing follow-up requests to enumerate the .git directory structure (/.git/HEAD, /.git/index) to attempt full repository reconstruction."
+    },
+    {
+      "time_offset": "T+0:03:00",
+      "event": "Enumeration tool completes wordlist run against the web root and begins recursive enumeration against the discovered /backup/ directory."
+    },
+    {
+      "time_offset": "T+0:04:15",
+      "event": "Request for /backup/db_backup_2026.sql returns HTTP 200 with a large response size, indicating a downloadable database backup file."
+    }
+  ],
+
+  "common_payloads": {
+    "common_wordlist_paths": [
+      "/admin",
+      "/administrator",
+      "/backup",
+      "/backup.zip",
+      "/config.php.bak",
+      "/.env",
+      "/.git/config",
+      "/.git/HEAD",
+      "/test.php",
+      "/old/"
+    ],
+    "technology_fingerprinting_paths": [
+      "/wp-admin/",
+      "/wp-login.php",
+      "/phpmyadmin/",
+      "/actuator/health",
+      "/solr/",
+      "/jenkins/",
+      "/.well-known/security.txt"
+    ],
+    "api_and_debug_paths": [
+      "/api/v1/",
+      "/api/swagger.json",
+      "/debug",
+      "/console",
+      "/trace.axd",
+      "/server-status"
+    ],
+    "backup_and_source_artifacts": [
+      "/site.tar.gz",
+      "/database.sql",
+      "/index.php.bak",
+      "/web.config.bak",
+      "/.svn/entries"
+    ]
+  },
+
+  "attack_patterns": [
+    "High volume of requests (tens to hundreds per minute) from a single source IP within a short time window",
+    "Requests for a large number of distinct URI paths that do not correspond to any linked content on the site",
+    "Very high ratio of HTTP 404 responses relative to total requests from the same source IP",
+    "Sequential or alphabetically-ordered path requests consistent with iterating a wordlist file",
+    "Recursive enumeration pattern: after a directory returns non-404, immediate follow-up requests are issued for common file names within that directory",
+    "Requests using HEAD method for speed optimization by scanning tools",
+    "Known enumeration tool User-Agent strings (gobuster, dirbuster, ffuf) unless deliberately spoofed to appear as a browser"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "192.0.2.150 - - [29/Jul/2026:08:00:00 +0000] \"GET /admin HTTP/1.1\" 404 162 \"-\" \"gobuster/3.6\"",
+      "192.0.2.150 - - [29/Jul/2026:08:00:00 +0000] \"GET /backup HTTP/1.1\" 404 162 \"-\" \"gobuster/3.6\"",
+      "192.0.2.150 - - [29/Jul/2026:08:00:00 +0000] \"GET /config.php.bak HTTP/1.1\" 404 162 \"-\" \"gobuster/3.6\"",
+      "192.0.2.150 - - [29/Jul/2026:08:00:45 +0000] \"GET /.git/config HTTP/1.1\" 200 92 \"-\" \"gobuster/3.6\"",
+      "192.0.2.150 - - [29/Jul/2026:08:04:15 +0000] \"GET /backup/db_backup_2026.sql HTTP/1.1\" 200 5242880 \"-\" \"gobuster/3.6\""
+    ],
+    "notes": "Enumeration tools frequently use HEAD requests to reduce bandwidth; ensure Nginx logs capture the HTTP method field so HEAD-based enumeration is not missed. Legitimate search engine crawlers (Googlebot, Bingbot) can superficially resemble low-and-slow enumeration and should be filtered using reverse-DNS/User-Agent validation."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | access_combined",
+    "cim_data_model": "Web",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "dest_port",
+      "http_method",
+      "url / uri_path",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "http_referrer",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'proxy')",
+      "app"
+    ],
+    "example_spl_search": "index=web sourcetype=nginx:plus:access | bin _time span=1m | stats count as req_count dc(uri_path) as distinct_paths count(eval(status=404)) as not_found by src_ip, _time | where req_count>50 AND distinct_paths>40 | sort -req_count",
+    "example_spl_search_secondary": "index=web sourcetype=nginx:plus:access http_user_agent=\"*gobuster*\" OR http_user_agent=\"*dirbuster*\" OR http_user_agent=\"*ffuf*\" | table _time src_ip uri_path status http_user_agent"
+  },
+
+  "indicators_of_compromise": [
+    "Single source IP generating dozens to hundreds of requests per minute for distinct, non-linked paths",
+    "Enumeration tool User-Agent strings (gobuster, dirbuster, ffuf, feroxbuster, wfuzz) in the request",
+    "Very high (>70%) 404 response ratio for a source IP over a short window",
+    "Sequential/alphabetical path requests matching known public wordlists (e.g., SecLists common.txt)",
+    "Non-404 (200/301/403) responses interspersed within an otherwise high-404-rate burst, indicating discovered resources",
+    "Recursive request bursts targeting subpaths of a newly-discovered directory immediately after its discovery",
+    "Follow-on requests from the same source IP targeting a specific discovered resource shortly after the enumeration burst ends"
+  ],
+
+  "true_positive_indicators": [
+    "Request rate and distinct-path count clearly exceed normal human browsing or legitimate crawler behavior for the observed time window",
+    "Wordlist-style paths (backup, .git, .env, admin, config.php.bak) requested that have no corresponding legitimate site content or hyperlinks",
+    "Known enumeration tool User-Agent present",
+    "At least one non-404 response returned during the burst, confirming a real resource was found (elevates priority for follow-up)",
+    "The same source IP subsequently issues targeted requests against the discovered resource, indicating manual follow-up after automated discovery"
+  ],
+
+  "false_positive_indicators": [
+    "Source IP and User-Agent correspond to a known, legitimate search engine crawler (verify via reverse DNS and published crawler IP ranges)",
+    "Security scanning conducted by an authorized internal vulnerability assessment or penetration testing team (verify against change management / pentest schedule)",
+    "Broken client-side application code generating a burst of 404s for missing static assets (e.g., a misconfigured build referencing nonexistent files) — usually a small, repeated fixed set of paths rather than a large distinct-path count",
+    "Uptime/synthetic monitoring services probing a fixed, small set of health-check endpoints",
+    "Internal QA or accessibility testing tools crawling the site broadly for link-checking purposes"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "Known enumeration tool User-Agent present AND request rate/distinct-path count exceed threshold",
+      "confidence": "High"
+    },
+    {
+      "condition": "At least one non-404 response discovered during a high-volume, high-404-ratio burst",
+      "confidence": "High"
+    },
+    {
+      "condition": "High request volume and distinct-path count, but User-Agent resembles a standard browser and all responses are 404",
+      "confidence": "Medium"
+    },
+    {
+      "condition": "Source IP or User-Agent matches a known, verifiable search engine crawler",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Source IP matches an allow-listed authorized scanner/pentest IP in known_scanner_ips.csv",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Small, fixed, repeated set of 404s consistent with a broken static asset reference rather than a wordlist pattern",
+      "confidence": "Low (likely false positive)"
+    }
+  ],
+
+  "evidence_requirements": [
+    "Full list of distinct paths requested by the source IP during the alerting window, with status codes and response sizes",
+    "Source IP reputation/threat intel lookup result",
+    "Reverse DNS / ASN lookup to determine if the source IP belongs to a known crawler, cloud provider, or hosting/VPN service",
+    "WAF log entry (if a WAF is deployed) showing whether enumeration requests were blocked, allowed, or rate-limited",
+    "Any follow-on requests from the same source IP targeting specific discovered resources",
+    "Confirmation from the application owner as to whether any discovered non-404 resources are intentionally public or should be restricted"
+  ],
+
+  "investigation_steps": [
+    "1. Identify the source IP(s), geolocation, and ASN/hosting provider of the enumeration burst; check reputation against threat intelligence feeds (VirusTotal, AbuseIPDB, internal TIP)",
+    "2. Pull the full list of requested paths and status codes for the source IP during the burst window",
+    "3. Filter for any non-404 (200/301/403) responses within the burst — these represent discovered resources and require immediate individual review",
+    "4. Check the User-Agent string for known enumeration tooling signatures (gobuster, dirbuster, ffuf, feroxbuster)",
+    "5. Pivot in Splunk to view all activity from the source IP across the full session window (index=web src_ip=<ip> | sort _time) to reconstruct the reconnaissance timeline",
+    "6. Determine whether the source IP proceeded to issue targeted follow-up requests against any discovered resource",
+    "7. Correlate with WAF logs (if present) to determine whether the enumeration traffic was rate-limited or blocked",
+    "8. For any discovered resource (e.g., /.git/, /backup/, an admin panel), assess its actual sensitivity and confirm with the application owner whether it should be publicly accessible",
+    "9. If a sensitive resource was discovered and successfully retrieved, treat any embedded credentials/secrets as compromised and proceed per WEB-DIR-001 / WEB-SHELL investigation guidance as applicable",
+    "10. Check whether other source IPs have run similar enumeration campaigns against the same or other applications in the environment (possible coordinated reconnaissance)",
+    "11. Document findings including all discovered resources, then escalate per severity if sensitive data exposure is confirmed"
+  ],
+
+  "analyst_questions": [
+    "How many distinct paths were requested, and what proportion returned a non-404 status?",
+    "Do any of the discovered non-404 paths expose sensitive functionality or data (admin panels, backups, source control, credentials)?",
+    "Is the source IP associated with known scanning infrastructure, a Tor exit node, VPN, or a previously flagged malicious actor, or is it a verified search engine crawler?",
+    "Did the source IP follow up the enumeration burst with targeted requests against a specific discovered resource?",
+    "Was the enumeration traffic blocked or rate-limited by the WAF/load balancer, or did it reach the application unimpeded?",
+    "Is there any authorized penetration test, bug bounty, or vulnerability scan scheduled that could explain this traffic?",
+    "Has the same wordlist/tool signature been observed against other applications in the environment recently?",
+    "Should any discovered resource be immediately restricted or removed from public access regardless of whether this specific request was malicious?"
+  ],
+
+  "severity_rationale": "Rated Medium at baseline because enumeration alone is reconnaissance and does not directly compromise the application; however, the rule is designed to auto-escalate to High whenever a non-404 response reveals a genuinely accessible sensitive resource, since that discovery frequently precedes serious follow-on exploitation (credential exposure, source disclosure, or a path to remote code execution).",
+
+  "business_impact": [
+    "Disclosure of the application's internal structure and technology stack, aiding an attacker in planning targeted exploitation",
+    "Discovery of exposed backup files, source control directories, or configuration files that may contain credentials or proprietary source code",
+    "Increased likelihood of follow-on attacks (path traversal, authentication bypass, web shell upload) against newly discovered resources",
+    "Load/availability impact on the web server from high-volume automated scanning traffic",
+    "Regulatory exposure if the discovered resource contains PII or payment data that becomes accessible to unauthorized parties"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Never rely on obscurity (unlinked URLs) to protect sensitive resources; enforce authentication and authorization on all administrative and diagnostic endpoints",
+      "Remove backup files, source control directories (.git, .svn), and development artifacts from production web roots before deployment",
+      "Disable directory listing on the web server",
+      "Ensure CI/CD pipelines do not deploy .env, configuration backups, or build artifacts into publicly served directories"
+    ],
+    "network_and_perimeter": [
+      "Deploy rate limiting on the web server/WAF to slow or block high-frequency request bursts from a single source",
+      "Deploy a Web Application Firewall (WAF) with content-discovery/scanning detection rules and automatic temporary blocking of abusive source IPs",
+      "Restrict access to administrative interfaces to trusted internal networks or VPN, rather than exposing them publicly"
+    ],
+    "monitoring_and_detection": [
+      "Enable and centralize Nginx access logs into the SIEM with sufficient retention for investigation",
+      "Alert on high request-rate and high-404-ratio bursts per source IP, as well as any non-404 response discovered mid-burst",
+      "Maintain a baseline of legitimate crawler IP ranges/User-Agents to reduce false positives"
+    ],
+    "governance": [
+      "Maintain an accurate inventory of all intentionally public vs. restricted application endpoints",
+      "Perform periodic external attack-surface reviews (self-enumeration) to proactively find and remediate exposed resources before attackers do",
+      "Include content-discovery scenarios in penetration testing scope per the OWASP Testing Guide"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1056",
+      "name": "Pre-compromise",
+      "application": "Reduce the discoverable attack surface by removing unnecessary files, backups, and development artifacts from production before deployment, limiting what wordlist scanning can find."
+    },
+    {
+      "id": "M1050",
+      "name": "Exploit Protection",
+      "application": "Deploy a WAF/rate-limiting layer that detects and throttles high-volume, high-404-ratio scanning traffic characteristic of wordlist tools."
+    },
+    {
+      "id": "M1030",
+      "name": "Network Segmentation",
+      "application": "Restrict administrative and diagnostic interfaces to internal or VPN-only access so external enumeration cannot reach them even if discovered."
+    },
+    {
+      "id": "M1017",
+      "name": "User Training",
+      "application": "Train development teams to avoid leaving backup files, .git directories, and debug endpoints accessible in production deployments."
+    }
+  ],
+
+  "response_actions": [
+    "Immediately verify whether the source IP is an authorized scanner/pentest source before taking blocking action",
+    "Rate-limit or temporarily block the offending source IP if the burst is impacting site performance or clearly malicious",
+    "Individually review and remediate access to any resource that returned a non-404 status during the enumeration burst",
+    "Notify the application owner/development team of any discovered sensitive resource for immediate access restriction or removal",
+    "If a discovered resource contained credentials or secrets, rotate them immediately",
+    "Escalate to the relevant follow-on rule investigation (e.g., WEB-DIR-001, WEB-SHELL-001) if the enumeration is followed by targeted exploitation of a discovered resource"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Ensure Nginx, WAF, and load balancer logging are enabled, time-synchronized (NTP), and forwarded to the SIEM",
+      "Maintain a current inventory of intentionally public endpoints and a list of resources that must never be publicly reachable"
+    ],
+    "identification": [
+      "Confirm the alert via raw log review and validate the traffic pattern is genuine automated enumeration rather than a crawler or broken client",
+      "Determine scope: single burst vs. sustained/recurring scanning, single application vs. multiple applications"
+    ],
+    "containment": [
+      "Rate-limit or block the offending source IP(s) at the WAF/firewall/load balancer if malicious and impactful",
+      "Restrict or remove access to any newly discovered sensitive resource immediately"
+    ],
+    "eradication": [
+      "Remove backup files, source control directories, or debug endpoints discovered to be exposed",
+      "Apply authentication/authorization controls to any administrative interface found to be unprotected"
+    ],
+    "recovery": [
+      "Confirm the previously exposed resource is no longer publicly accessible via retesting",
+      "Resume normal monitoring; verify no downstream exploitation occurred against the discovered resource"
+    ],
+    "post_incident": [
+      "Conduct a post-incident review to determine how the sensitive resource ended up exposed and adjust deployment processes accordingly",
+      "Update the attack-surface inventory and detection content based on the enumeration patterns observed",
+      "Track remediation of any related root-cause exposure to closure via the vulnerability management program"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Correlate this rule with WAF block/allow events to distinguish blocked scans from those that reached the application unimpeded",
+    "Maintain and regularly update an allow-list of verified search engine crawler IP ranges and authorized scanner IPs to reduce false positives",
+    "Auto-escalate severity whenever a non-404 status code is observed within an enumeration burst",
+    "Add a companion detection that triggers when a source IP transitions from an enumeration pattern (WEB-ENUM-001) directly into an exploitation pattern (e.g., WEB-DIR-001, WEB-SHELL-001) against a discovered resource within a short time window",
+    "Periodically refresh the wordlist-pattern detection logic to account for newer content-discovery tools and updated public wordlists (e.g., SecLists)"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1595.003 - Active Scanning: Wordlist Scanning",
+      "url": "https://attack.mitre.org/techniques/T1595/003/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0043 - Reconnaissance",
+      "url": "https://attack.mitre.org/tactics/TA0043/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-200: Exposure of Sensitive Information to an Unauthorized Actor",
+      "url": "https://cwe.mitre.org/data/definitions/200.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "OWASP Top 10 2021 - A05:2021 Security Misconfiguration",
+      "url": "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+    },
+    {
+      "source": "OWASP",
+      "title": "Map Application Architecture (OWASP Testing Guide - Content Discovery)",
+      "url": "https://owasp.org/www-project-web-security-testing-guide/"
+    },
+    {
+      "source": "CISA",
+      "title": "Reducing the Significant Risk of Known Exploited Vulnerabilities (attack surface reduction guidance)",
+      "url": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Security Development Lifecycle (SDL)",
+      "url": "https://www.microsoft.com/en-us/securityengineering/sdl"
+    }
+  ]
+}

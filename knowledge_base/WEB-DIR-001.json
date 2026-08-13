@@ -1,0 +1,530 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-DIR-001",
+    "rule_name": "Directory / Path Traversal Attempt",
+    "description": "Detects Path/Directory Traversal attempts against public-facing web applications by inspecting HTTP request lines, query strings, and POST bodies captured in Nginx access logs for sequences such as ../, encoded traversal sequences, and requests for sensitive absolute file paths.",
+    "category": "Web Application Attack",
+    "severity": "High",
+    "confidence": "Medium-High",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "Web Application Firewall (WAF) logs",
+      "Application server logs (PHP-FPM, Node.js, Tomcat)",
+      "File integrity monitoring (FIM) logs",
+      "Load balancer / reverse proxy logs"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "Directory Traversal Attempts - Public Web Applications",
+    "severity_color": "orange",
+    "primary_stat": "count of distinct source IPs triggering WEB-DIR-001 per 24h",
+    "secondary_stats": [
+      "top targeted URI paths/parameters",
+      "top source IPs by request volume",
+      "count of requests referencing /etc/passwd, win.ini, or web.config",
+      "count of requests using encoded traversal sequences (%2e%2e%2f)"
+    ],
+    "recommended_visualizations": [
+      "Time chart: traversal alert volume over last 24h/7d",
+      "Top 10 table: source_ip, uri_path, count, max_status",
+      "Geo map: source IP geolocation for traversal attempts",
+      "Bar chart: traversal encoding type (raw/encoded/double-encoded/null-byte) by count"
+    ],
+    "suggested_spl": "index=web sourcetype=nginx:plus:access (uri_query=\"*..%2f*\" OR uri_query=\"*..\\/*\" OR uri_query=\"*etc%2fpasswd*\" OR uri_query=\"*boot.ini*\") | timechart span=1h count by src_ip",
+    "drill_down_fields": ["src_ip", "uri_path", "uri_query", "status", "http_user_agent"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "First determine whether the traversal sequence, once decoded, actually resolves outside the intended web root (e.g., counts of ../ sufficient to escape the base directory)",
+      "Weigh response status code and response body size against the true_positive_indicators and false_positive_indicators before asserting a verdict — a 200 response with file-content-sized body is far more significant than a 403/404",
+      "Always check for an authorized scanning/pentest exception before recommending escalation",
+      "Prefer citing specific fields (src_ip, uri_query, http_user_agent, status, bytes) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level",
+      "Reference the relevant MITRE technique (T1190) and tactic (TA0001) in the explanation",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-DIR-001, which fires when Nginx access logs show Directory/Path Traversal patterns (../ sequences, URL-encoded or double-encoded traversal, null-byte injection, or requests for well-known sensitive absolute paths such as /etc/passwd or C:\\boot.ini) in request query strings, URI paths, or bodies directed at a public-facing web application. It maps to MITRE ATT&CK T1190 (Exploit Public-Facing Application) under tactic TA0001 (Initial Access) and CWE-22 (Improper Limitation of a Pathname to a Restricted Directory). When an analyst or AI system reviews an alert matched to this rule, use the requested path, HTTP status code/response size, and requesting User-Agent to judge whether the request is a genuine exploitation attempt (true positive) or benign/authorized activity (false positive, e.g. an approved vulnerability scan or a legitimate file name that happens to contain dots). Root cause is always insufficient input validation/canonicalization of user-supplied file paths in the target application; the fix is strict allow-listing of file names, path canonicalization, and running the web process with least privilege. Use the investigation_steps, analyst_questions, and response_actions sections to drive the next actions, and the incident_response_playbook for full lifecycle handling if exploitation is confirmed.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0001",
+      "name": "Initial Access",
+      "description": "The adversary is trying to get into your network. Initial Access consists of techniques that use various entry vectors to gain their first foothold within a network."
+    },
+    "technique": {
+      "id": "T1190",
+      "name": "Exploit Public-Facing Application",
+      "description": "Adversaries may attempt to exploit a weakness in an Internet-facing computer or program using software, data, or commands in order to cause unintended or unanticipated behavior. The weakness in the system can be a bug, a glitch, or a design vulnerability. These applications are often websites, but can include databases (like SQL), standard services (like SMB or SSH), network device administration and management protocols, and any other applications with Internet-accessible open sockets.",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1005",
+        "name": "Data from Local System",
+        "relevance": "Successful path traversal allows an adversary to read arbitrary files from the local file system of the web server, including configuration files and credentials."
+      },
+      {
+        "id": "T1552.001",
+        "name": "Unsecured Credentials: Credentials In Files",
+        "relevance": "Traversal is frequently used to reach configuration files (web.config, .env, wp-config.php) that store plaintext database or service credentials."
+      },
+      {
+        "id": "T1083",
+        "name": "File and Directory Discovery",
+        "relevance": "Attackers often chain traversal with directory discovery to map the file system structure before targeting specific sensitive files."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-22",
+        "name": "Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-DIR-001 - Directory Traversal Attempt Detected",
+    "search": "index=web sourcetype=nginx:plus:access (uri_query=\"*..%2f*\" OR uri_query=\"*..\\/*\" OR uri_query=\"*..%5c*\" OR uri_query=\"*%2e%2e%2f*\" OR uri_query=\"*etc%2fpasswd*\" OR uri_query=\"*boot.ini*\" OR uri_query=\"*win.ini*\" OR uri_query=\"*web.config*\" OR uri_query=\"*%00*\") | eval technique=\"T1190\" | stats count min(_time) as first_seen max(_time) as last_seen values(uri_path) as targeted_paths values(http_user_agent) as user_agents by src_ip | where count >= 1",
+    "schedule": "*/5 * * * * (every 5 minutes)",
+    "earliest_latest": "earliest=-5m latest=now",
+    "throttling": "Suppress duplicate alerts for the same src_ip + uri_path combination for 30 minutes to reduce noise from repeated scanner requests",
+    "alert_action": "Notable event in Splunk ES; severity mapped to High; assign to SOC Tier 1 queue",
+    "risk_score_contribution": 75,
+    "required_lookups": ["known_scanner_ips.csv (allow-list of authorized pentest/scanner source IPs)"]
+  },
+
+  "attack_description": "Directory/Path Traversal occurs when an application accepts user-supplied input to construct a file system path (e.g., a filename or file parameter) without properly validating or canonicalizing it. By inserting sequences such as ../ (or their URL-encoded, double-encoded, Unicode, or null-byte-terminated variants), an attacker can escape the intended base directory and read (or, less commonly, write) arbitrary files on the underlying file system, including source code, configuration files, credentials, and operating system files.",
+
+  "attack_objective": [
+    "Read sensitive operating system files (e.g., /etc/passwd, /etc/shadow, win.ini) to gather host information",
+    "Access application configuration files containing database credentials, API keys, or secrets (e.g., wp-config.php, .env, web.config)",
+    "Retrieve application source code to identify additional vulnerabilities",
+    "Bypass authentication or access control by reaching restricted files directly (e.g., admin includes, log files with session tokens)",
+    "Combine with a file upload or log poisoning vulnerability to achieve remote code execution (Local File Inclusion to RCE)",
+    "Map the underlying server's directory structure to plan further exploitation"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers typically begin with automated fuzzing of parameters that appear to reference file names, then escalate to manual, targeted traversal once a vulnerable parameter is confirmed.",
+    "typical_sequence": [
+      "Automated scanning with tools such as dotdotpwn, wfuzz, ffuf, or Burp Intruder to fuzz parameters that look like file references (file=, page=, path=, template=, doc=)",
+      "Basic probing: submitting a small number of ../ sequences and observing whether the response changes (error message, different content, or file content leaked)",
+      "Encoding variation: attempting URL-encoded (%2e%2e%2f), double-encoded (%252e%252e%252f), Unicode/overlong UTF-8, and backslash (..\\) variants to bypass naive filtering",
+      "Null-byte injection (file.php%00.jpg) on older/legacy stacks to bypass file-extension allow-listing",
+      "Absolute path requests once relative traversal depth is unknown, e.g., directly requesting /etc/passwd or C:\\Windows\\win.ini",
+      "Targeting known sensitive files once OS/framework is fingerprinted (wp-config.php, .env, web.config, /proc/self/environ)",
+      "Chaining with Local File Inclusion (LFI) to include a log file poisoned with attacker-controlled PHP code for remote code execution"
+    ],
+    "tooling_commonly_observed": [
+      "dotdotpwn",
+      "wfuzz / ffuf with traversal wordlists",
+      "Burp Suite / Burp Intruder",
+      "Custom Python requests-based fuzzers",
+      "DotDotSlash browser extensions/manual testing"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker identifies parameters that appear to reference file names or paths (file=, template=, download=, page=) in the target application."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker crafts traversal payloads with varying depth and encoding tailored to the suspected OS/web server (Linux vs. Windows path separators)."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "Payloads are delivered via GET query strings, POST body parameters, or HTTP headers against the public-facing web application."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "The malicious path is resolved by the backend file-access function, escaping the intended directory and reading (or including) an unintended file."
+    },
+    {
+      "stage": "Installation",
+      "detail": "If combined with LFI/log poisoning, the attacker plants PHP/JSP code in a reachable log or upload file to gain code execution."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "Once code execution is achieved via LFI-to-RCE, a web shell or reverse shell provides a persistent communication channel back to the attacker."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "Credential theft from configuration files, source code disclosure, further lateral movement, or full server compromise via RCE."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Source IP 198.51.100.77 requests /download.php?file=report.pdf to profile normal application behavior (reconnaissance)."
+    },
+    {
+      "time_offset": "T+0:00:08",
+      "event": "Source sends /download.php?file=../../../../etc/passwd; server responds HTTP 403 (basic filtering present)."
+    },
+    {
+      "time_offset": "T+0:00:20",
+      "event": "Source retries with URL-encoded variant /download.php?file=..%2f..%2f..%2f..%2fetc%2fpasswd; response is HTTP 200 with a body matching the structure of /etc/passwd (filter bypass successful)."
+    },
+    {
+      "time_offset": "T+0:01:05",
+      "event": "Source pivots to /download.php?file=..%2f..%2f..%2fvar%2fwww%2fhtml%2fwp-config.php to attempt retrieval of database credentials."
+    },
+    {
+      "time_offset": "T+0:02:30",
+      "event": "Source uses harvested database credentials to attempt direct database connection or reuses them against an exposed admin panel."
+    },
+    {
+      "time_offset": "T+0:04:00",
+      "event": "Source attempts LFI-to-RCE by including a poisoned Nginx access log file via /download.php?file=..%2f..%2f..%2fvar%2flog%2fnginx%2faccess.log, seeking code execution through logged User-Agent PHP payload."
+    }
+  ],
+
+  "common_payloads": {
+    "basic_traversal": [
+      "../../../../etc/passwd",
+      "..\\..\\..\\..\\windows\\win.ini",
+      "....//....//....//etc/passwd",
+      "../../../../../../boot.ini"
+    ],
+    "url_encoded": [
+      "..%2f..%2f..%2f..%2fetc%2fpasswd",
+      "..%5c..%5c..%5cwindows%5cwin.ini",
+      "%2e%2e%2f%2e%2e%2f%2e%2e%2fetc%2fpasswd"
+    ],
+    "double_encoded": [
+      "..%252f..%252f..%252fetc%252fpasswd",
+      "%252e%252e%252f%252e%252e%252fetc%252fpasswd"
+    ],
+    "null_byte_and_filter_bypass": [
+      "../../../../etc/passwd%00.jpg",
+      "..././..././..././etc/passwd",
+      "..;/..;/..;/etc/passwd"
+    ],
+    "sensitive_target_paths": [
+      "/etc/passwd",
+      "/etc/shadow",
+      "/proc/self/environ",
+      "C:\\inetpub\\wwwroot\\web.config",
+      "wp-config.php",
+      ".env",
+      "/var/log/nginx/access.log"
+    ]
+  },
+
+  "attack_patterns": [
+    "Repeated ../ or ..\\ sequences in a parameter that otherwise expects a simple filename",
+    "URL-encoded (%2e%2e%2f) or double-URL-encoded (%252e%252e%252f) traversal sequences to bypass naive string filters",
+    "Null byte (%00) appended after a traversal path to bypass file-extension allow-listing on legacy PHP/CGI stacks",
+    "Requests for well-known absolute file paths (/etc/passwd, win.ini, web.config, wp-config.php) regardless of leading traversal depth",
+    "Parameter names suggestive of file inclusion (file=, page=, template=, path=, include=, doc=, download=) receiving path-like values",
+    "Abnormally large response body size for a request that normally returns a small confirmation page (indicative of leaked file content)",
+    "Sequential requests increasing traversal depth (../, ../../, ../../../...) to determine the web root's depth"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "198.51.100.77 - - [29/Jul/2026:09:12:03 +0000] \"GET /download.php?file=../../../../etc/passwd HTTP/1.1\" 403 287 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/117.0\"",
+      "198.51.100.77 - - [29/Jul/2026:09:12:11 +0000] \"GET /download.php?file=..%2f..%2f..%2f..%2fetc%2fpasswd HTTP/1.1\" 200 1842 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/117.0\"",
+      "198.51.100.77 - - [29/Jul/2026:09:13:16 +0000] \"GET /download.php?file=..%2f..%2f..%2fvar%2fwww%2fhtml%2fwp-config.php HTTP/1.1\" 200 2210 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/117.0\"",
+      "203.0.113.90 - - [29/Jul/2026:14:44:02 +0000] \"GET /assets/..%5c..%5c..%5cwindows%5cwin.ini HTTP/1.1\" 404 512 \"-\" \"dotdotpwn v3.0\"",
+      "203.0.113.90 - - [29/Jul/2026:14:44:05 +0000] \"GET /assets/....//....//....//etc/passwd HTTP/1.1\" 200 1842 \"-\" \"dotdotpwn v3.0\""
+    ],
+    "notes": "POST-based traversal (e.g., file upload/template parameters submitted in a form body) will not expose the payload in the Nginx access log URI; the malicious input is in the request body and is only visible if request body logging is enabled or via WAF/application logs. Analysts must correlate with application-layer logs for POST-based attacks."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | access_combined",
+    "cim_data_model": "Web",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "dest_port",
+      "http_method",
+      "url / uri_path",
+      "uri_query",
+      "url_length",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "http_referrer",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'proxy')",
+      "app"
+    ],
+    "example_spl_search": "index=web sourcetype=nginx:plus:access (uri_query=\"*..%2f*\" OR uri_query=\"*..\\/*\" OR uri_query=\"*etc%2fpasswd*\" OR uri_query=\"*win.ini*\" OR uri_query=\"*web.config*\") | stats count by src_ip, uri_path, uri_query, http_user_agent, status | sort -count",
+    "example_spl_search_secondary": "index=web sourcetype=nginx:plus:access status=200 (uri_query=\"*..%2f*\" OR uri_query=\"*..\\/*\") bytes>1000 | table _time src_ip uri_path uri_query status bytes"
+  },
+
+  "indicators_of_compromise": [
+    "Repeated HTTP 403/404 responses from the same source IP against the same parameter, followed by an HTTP 200 with abnormal body size (successful filter bypass)",
+    "Requests containing raw or encoded ../ / ..\\ sequences targeting parameters that normally hold simple filenames",
+    "User-Agent strings containing known traversal tooling (dotdotpwn) or generic scripting libraries (python-requests, curl) hitting file-reference parameters repeatedly",
+    "Requests for well-known sensitive absolute paths (/etc/passwd, /etc/shadow, win.ini, web.config, wp-config.php, .env)",
+    "Sequential requests with incrementing traversal depth (fuzzing pattern) from the same source IP",
+    "Unexpected outbound connections or new files (web shells) appearing shortly after a successful traversal/LFI request",
+    "Application or database errors immediately following requests with path-like parameter values",
+    "Data loss prevention (DLP) alerts for large data transfers correlating with the timeframe of suspicious requests"
+  ],
+
+  "true_positive_indicators": [
+    "Response body size for a request containing traversal sequences matches or approximates the size of a known sensitive file (e.g., ~1.7KB for a typical /etc/passwd)",
+    "HTTP 200 response following prior 403/404 responses on the same parameter with only the encoding of the payload changed (confirms filter bypass, not benign behavior)",
+    "Multiple distinct encoding techniques attempted sequentially against the same parameter — indicates deliberate manual or automated exploitation rather than opportunistic scanning noise",
+    "Known offensive tool User-Agent (dotdotpwn, wfuzz) combined with traversal syntax in the request",
+    "Application or file-access logs corroborate that a file outside the intended directory was actually opened/read",
+    "Source IP has no legitimate business reason to reference operating system or configuration file paths in a file-download or template parameter"
+  ],
+
+  "false_positive_indicators": [
+    "Security scanning conducted by an authorized internal vulnerability assessment or penetration testing team (verify against change management / pentest schedule)",
+    "Legitimate file names or paths that coincidentally contain multiple dots or slashes (e.g., versioned filenames like report..v2.pdf) without a full traversal sequence",
+    "WAF/IPS test traffic or synthetic monitoring/health-check scripts that intentionally send test payloads to validate detection rules",
+    "CMS or framework internal requests that legitimately reference relative paths within an allow-listed directory and are correctly resolved/blocked by the application",
+    "Developers or QA testers running traversal test suites against staging/UAT environments that share logging infrastructure with production"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "Known offensive-tool User-Agent (dotdotpwn, wfuzz) present in request",
+      "confidence": "High"
+    },
+    {
+      "condition": "HTTP 200 response with body size matching a known sensitive file AND request contains traversal sequence",
+      "confidence": "High"
+    },
+    {
+      "condition": "Multiple distinct encoding variants attempted sequentially against the same parameter within a short window",
+      "confidence": "High"
+    },
+    {
+      "condition": "Single request with a raw ../ sequence but response is 403/404 and no repeat attempts",
+      "confidence": "Low-Medium"
+    },
+    {
+      "condition": "Source IP matches an allow-listed authorized scanner/pentest IP in known_scanner_ips.csv",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Path contains dots/slashes only as part of a legitimate versioned filename with no traversal depth achieved",
+      "confidence": "Low (likely false positive)"
+    }
+  ],
+
+  "evidence_requirements": [
+    "Full raw HTTP request (method, path, query string, and POST body if applicable) for the alerting event(s)",
+    "HTTP response status code and response body size for the same request(s)",
+    "Source IP reputation/threat intel lookup result",
+    "WAF log entry (if a WAF is deployed) showing whether the request was blocked, allowed, or not inspected",
+    "Application server log entries correlating to the same timestamp/request ID",
+    "File integrity monitoring (FIM) alerts for the web root and configuration file locations around the incident window",
+    "File system access/audit logs (auditd, Sysmon) showing which files were actually opened by the web server process",
+    "Egress/proxy/DNS logs for the web server covering the incident window"
+  ],
+
+  "investigation_steps": [
+    "1. Identify the source IP(s), geolocation, and ASN/hosting provider of the request(s); check reputation against threat intelligence feeds (VirusTotal, AbuseIPDB, internal TIP)",
+    "2. Pull the full raw request (query string and, if available, POST body) to determine the exact traversal payload, encoding, and targeted parameter",
+    "3. Determine the HTTP response status code and response body size to assess whether the traversal appears to have succeeded (200 with a size matching a known sensitive file vs. 403/404)",
+    "4. Check the User-Agent string for known offensive tooling signatures (dotdotpwn, wfuzz, custom scripts)",
+    "5. Pivot in Splunk to view all activity from the source IP across the full session window (index=web src_ip=<ip> | sort _time) to reconstruct the attack timeline",
+    "6. Check whether the same source IP targeted multiple parameters/endpoints (indicative of automated fuzzing vs. targeted manual exploitation)",
+    "7. Correlate with WAF logs (if present) to determine whether the request was blocked or passed through",
+    "8. Correlate with application server logs and, where available, file-access/audit logs to confirm which file was actually read",
+    "9. Check whether any configuration files (wp-config.php, .env, web.config) were successfully retrieved, and if so, treat contained credentials as compromised",
+    "10. Inspect the web root and application directories for newly created or recently modified files (potential web shell from LFI-to-RCE chaining) around the time of the alert",
+    "11. Check egress logs (proxy/firewall/DNS) for unusual outbound connections from the web server following the alert",
+    "12. Determine business impact scope: what sensitive data or credentials were exposed through the vulnerable parameter?",
+    "13. Document findings and payload evidence, then escalate per severity if data access/exfiltration is confirmed"
+  ],
+
+  "analyst_questions": [
+    "What parameter was targeted, and what type of data does it normally control (a filename, a template ID, a page reference)?",
+    "How deep was the traversal sequence, and does it match the depth needed to escape the actual web root on this server?",
+    "Did the response code or body size differ meaningfully from a legitimate baseline request to the same endpoint?",
+    "Is the source IP associated with known scanning infrastructure, a Tor exit node, VPN, or a previously flagged malicious actor?",
+    "Has this source IP or similar payload patterns been seen against other applications in the environment?",
+    "Was the request blocked by a WAF, load balancer, or application-layer control, or did it reach the application/file system unmodified?",
+    "Is there any authorized penetration test, bug bounty, or vulnerability scan scheduled that could explain this traffic?",
+    "Were any configuration files, credentials, or source code confirmed to have been retrieved?",
+    "Were any new files written to the web server, or were any scheduled tasks/services created afterward?",
+    "What is the sensitivity of data reachable through the vulnerable parameter (customer PII, credentials, source code, financial records)?",
+    "Did any data exfiltration indicators (large outbound transfer, unusual API calls) follow the request?"
+  ],
+
+  "severity_rationale": "Rated High because successful directory traversal against a public-facing application can lead directly to disclosure of operating system files, application source code, and configuration files containing credentials, and can be chained with Local File Inclusion to achieve remote code execution. The technique requires no prior authentication (Initial Access) and is a well-established OWASP-documented vulnerability class due to the ease of automated exploitation and the severity of potential data loss.",
+
+  "business_impact": [
+    "Unauthorized disclosure of database and service credentials stored in configuration files, enabling further compromise",
+    "Exposure of application source code, which may reveal additional vulnerabilities or business logic",
+    "Potential full remote code execution on the web server if traversal is chained with log/file inclusion techniques",
+    "Reputational damage and loss of customer trust following a publicized data breach",
+    "Regulatory and compliance exposure (GDPR, PCI-DSS, HIPAA) if PII or payment data is disclosed",
+    "Operational disruption if the attacker uses gained access to modify or delete files"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Avoid passing user-supplied input directly to file system APIs; use an allow-list of permitted filenames/IDs mapped internally to actual file paths",
+      "Canonicalize (resolve) the requested path and verify it remains within the intended base directory before accessing it",
+      "Reject requests containing traversal sequences (../, ..\\, encoded variants) at the input validation layer, in addition to canonicalization checks",
+      "Run the web server/application process with the minimum file system permissions required (no read access to unrelated system or configuration files)",
+      "Store secrets outside the web root and outside version control, using a secrets manager or environment-restricted configuration store",
+      "Disable directory listing and remove unnecessary sensitive files from web-accessible directories"
+    ],
+    "network_and_perimeter": [
+      "Deploy and tune a Web Application Firewall (WAF) with path traversal rule sets (e.g., OWASP ModSecurity Core Rule Set) in front of public-facing applications",
+      "Enable virtual patching on the WAF for known vulnerable endpoints while permanent code fixes are developed",
+      "Use a chrooted or containerized file system for the web application so traversal cannot reach the host OS files even if exploited"
+    ],
+    "monitoring_and_detection": [
+      "Enable and centralize Nginx access/error logs, WAF logs, and file integrity monitoring into the SIEM with sufficient retention for investigation",
+      "Alert on traversal sequence patterns and encoded variants in web traffic",
+      "Monitor file integrity of configuration files and the web root for unexpected reads/writes"
+    ],
+    "governance": [
+      "Perform regular static (SAST) and dynamic (DAST) application security testing, and include path traversal test cases in the SDLC per OWASP Testing Guide",
+      "Conduct periodic penetration testing of public-facing applications",
+      "Maintain a vulnerability and patch management process aligned with CISA Secure by Design principles",
+      "Follow Microsoft's Secure Development Lifecycle (SDL) guidance for safe file-path handling APIs (e.g., Path.GetFullPath validation) when using Microsoft technologies"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1048",
+      "name": "Application Isolation and Sandboxing",
+      "application": "Run the web application in a container or chroot jail with least-privilege file system access so a successful traversal cannot reach sensitive host files."
+    },
+    {
+      "id": "M1050",
+      "name": "Exploit Protection",
+      "application": "Deploy a WAF (e.g., OWASP ModSecurity Core Rule Set) in front of public-facing applications to detect and block path traversal payloads before they reach the application."
+    },
+    {
+      "id": "M1030",
+      "name": "Network Segmentation",
+      "application": "Isolate the web server from internal file shares and sensitive systems so traversal cannot be used to pivot beyond the local file system."
+    },
+    {
+      "id": "M1051",
+      "name": "Update Software",
+      "application": "Keep web frameworks and libraries patched to remove known traversal-related vulnerabilities in file-handling components."
+    },
+    {
+      "id": "M1016",
+      "name": "Vulnerability Scanning",
+      "application": "Regularly scan public-facing applications for path traversal and file-inclusion flaws using SAST/DAST tooling and periodic penetration tests."
+    }
+  ],
+
+  "response_actions": [
+    "Immediately verify whether the source IP is an authorized scanner/pentest source before taking blocking action",
+    "Block or rate-limit the offending source IP at the WAF/firewall/load balancer if malicious intent is confirmed",
+    "Capture and preserve the full raw request/response and relevant logs as evidence prior to any remediation",
+    "Notify the application owner/development team of the vulnerable endpoint and parameter",
+    "If configuration file/credential disclosure is confirmed, rotate all exposed credentials immediately",
+    "If active exploitation with data access is confirmed, escalate to Incident Response and follow incident_response_playbook containment steps",
+    "Open a vulnerability/remediation ticket requiring input validation and path canonicalization before the endpoint is considered resolved"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Ensure Nginx, WAF, application, and file integrity monitoring logging are enabled, time-synchronized (NTP), and forwarded to the SIEM",
+      "Maintain an up-to-date asset inventory identifying which applications expose file-download/template parameters and what data classification applies"
+    ],
+    "identification": [
+      "Confirm the alert via raw log review and validate the payload is a genuine traversal attempt rather than benign traffic",
+      "Determine scope: single request vs. sustained campaign, single endpoint vs. multiple applications"
+    ],
+    "containment": [
+      "Block or rate-limit the offending source IP(s) at the WAF/firewall/load balancer",
+      "If exploitation is confirmed and actively ongoing, consider temporarily disabling the vulnerable endpoint or placing it behind additional WAF rules (virtual patch)",
+      "Rotate any credentials or secrets found in configuration files that may have been disclosed"
+    ],
+    "eradication": [
+      "Remediate the vulnerable code path with input validation, allow-listing, and path canonicalization; remove any web shells or unauthorized files discovered on the host",
+      "Remove any rogue files or scheduled tasks created by the attacker",
+      "Harden file system permissions for the web server process to prevent access to sensitive paths"
+    ],
+    "recovery": [
+      "Restore affected files from known-good backups if integrity was compromised",
+      "Re-enable the endpoint only after confirming the fix via code review and targeted retesting",
+      "Monitor the affected endpoint and source IP ranges closely for repeat activity for an extended period post-incident"
+    ],
+    "post_incident": [
+      "Conduct a post-incident review / lessons-learned session and update detection content based on observed attacker TTPs",
+      "Determine data breach notification requirements with legal/compliance teams if sensitive data exposure is confirmed",
+      "Track remediation of the root-cause vulnerability to closure via the vulnerability management program"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Correlate this rule with WAF block/allow events to reduce false positives and confirm exploitation attempts that bypassed perimeter controls",
+    "Tune thresholds to reduce noise from authorized vulnerability scanners by maintaining an allow-list of scanner source IPs tied to change management records",
+    "Add a companion detection for file integrity monitoring alerts on configuration files and the web root to catch traversal that does not trigger obvious HTTP-layer signatures",
+    "Enrich alerts with threat intelligence IP/domain reputation to auto-prioritize alerts from known-malicious infrastructure",
+    "Implement a correlation search that raises severity when traversal indicators are followed within a short window by new file creation on the web server",
+    "Periodically review and update payload signatures as attackers adopt new encoding/evasion techniques (double-encoding, Unicode overlong sequences, path parameter tricks)"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1190 - Exploit Public-Facing Application",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0001 - Initial Access",
+      "url": "https://attack.mitre.org/tactics/TA0001/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')",
+      "url": "https://cwe.mitre.org/data/definitions/22.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "Path Traversal",
+      "url": "https://owasp.org/www-community/attacks/Path_Traversal"
+    },
+    {
+      "source": "OWASP",
+      "title": "Testing for Path Traversal (OWASP Testing Guide)",
+      "url": "https://owasp.org/www-project-web-security-testing-guide/"
+    },
+    {
+      "source": "CISA",
+      "title": "Secure by Design Alert: Eliminating Directory Traversal Vulnerabilities in Software",
+      "url": "https://www.cisa.gov/resources-tools/resources/secure-by-design-alert-eliminating-directory-traversal-vulnerabilities-software"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Path Traversal - Microsoft Learn (Secure Coding Guidelines)",
+      "url": "https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Security Development Lifecycle (SDL)",
+      "url": "https://www.microsoft.com/en-us/securityengineering/sdl"
+    }
+  ]
+}

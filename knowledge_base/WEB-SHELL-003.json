@@ -1,0 +1,494 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-SHELL-003",
+    "rule_name": "Known Web Shell Signature Detected",
+    "description": "Detects the presence or access of well-known, publicly available web shell tool families (e.g., China Chopper, WSO, r57, b374k, Weevely, ASPXSpy) on a public-facing web application by matching known file signatures, distinctive request/response characteristics, and antivirus/EDR detection names.",
+    "category": "Web Application Attack",
+    "severity": "Critical",
+    "confidence": "High",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "Antivirus / EDR file-scan logs on the web server host",
+      "File integrity monitoring (FIM) logs",
+      "Application server logs (PHP-FPM, Node.js, Tomcat, IIS)",
+      "Web Application Firewall (WAF) logs",
+      "Network intrusion detection system (IDS/IPS) alerts (e.g., Snort/Suricata web shell rulesets)"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "Known Web Shell Signature Matches",
+    "severity_color": "red",
+    "primary_stat": "count of distinct hosts/paths matching a known web shell signature per 24h",
+    "secondary_stats": [
+      "top known web shell families detected (China Chopper, WSO, r57, b374k, Weevely, ASPXSpy)",
+      "count of antivirus/EDR detections tagged as 'webshell' or matching known family names",
+      "count of distinct source IPs interacting with a signature-matched file",
+      "count of hosts with more than one known web shell family detected (possible multiple compromises)"
+    ],
+    "recommended_visualizations": [
+      "Time chart: known web shell signature detections over last 24h/7d",
+      "Top 10 table: host, file_path, matched_family, detection_source",
+      "Bar chart: web shell family distribution across the environment",
+      "Table: hosts with multiple distinct web shell families detected (priority for deeper compromise assessment)"
+    ],
+    "suggested_spl": "index=endpoint OR index=web (signature=\"*China*Chopper*\" OR signature=\"*WSO*\" OR signature=\"*r57shell*\" OR signature=\"*b374k*\" OR signature=\"*ASPXSpy*\" OR signature=\"*Weevely*\") | stats count values(file_path) as paths by host, signature",
+    "drill_down_fields": ["host", "file_path", "signature", "detection_source", "src_ip"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "Treat any confirmed match against a known web shell family's file signature or AV/EDR detection name as definitive proof of compromise — there is no legitimate reason for China Chopper, WSO, r57, b374k, ASPXSpy, or Weevely code to exist on a production web server",
+      "Distinguish this rule (static/signature-based identification of a known shell family) from WEB-SHELL-001 (upload event) and WEB-SHELL-002 (behavioral/runtime interaction evidence) — this rule's strength is identifying which specific toolkit/actor-associated family is involved, which aids threat attribution and informs known-TTP research",
+      "When a specific family is identified, incorporate that family's documented characteristics (e.g., China Chopper's minimal 1-line ASPX/PHP loader paired with a separate client tool, or WSO's password-protected full-featured admin panel) into the investigation guidance",
+      "Always check whether antivirus/EDR quarantined the file automatically, and if so, whether that fully remediated the exposure or whether attacker access likely continued via a separate channel first",
+      "Prefer citing specific fields (host, file_path, matched signature/family, detection_source) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level — true positives on this rule should almost always be treated as confirmed compromise",
+      "Reference the relevant MITRE technique (T1505.003) and tactic (TA0003) in the explanation, and name the specific web shell family identified where known",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically, prioritizing immediate containment guidance given the Critical severity"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-SHELL-003, which fires when a file on a public-facing web server, or the network traffic to/from it, matches a known, publicly documented web shell tool family — for example China Chopper (a minimal ASPX/PHP/JSP loader paired with a separate desktop client that provides file management, a virtual terminal, and database access over a custom encoded protocol), WSO ('Web Shell by Orb', a PHP shell often disguised as an image with a password-protected full admin-style interface), r57shell (a large, feature-rich PHP shell with brute-force and mailer modules), b374k (a PHP shell with an AES-encrypted, password-gated web UI), ASPXSpy (a .NET/IIS-focused shell), or Weevely (a lightweight, heavily obfuscated PHP shell paired with its own Python client). It maps to MITRE ATT&CK T1505.003 (Server Software Component: Web Shell) under tactic TA0003 (Persistence). Unlike WEB-SHELL-001 (which detects the upload event) or WEB-SHELL-002 (which detects behavioral evidence of active command execution), this rule identifies the specific known toolkit by static signature (file hash, code pattern, or characteristic network protocol/traffic pattern), which is valuable for threat intelligence correlation, understanding the shell's full capability set, and estimating attacker sophistication (e.g., China Chopper is historically associated with a wide range of both criminal and state-sponsored actors, given its small size and effectiveness). Any true-positive match on this rule represents confirmed compromise and should immediately trigger the incident_response_playbook. Use the investigation_steps and analyst_questions to reconstruct scope and the response_actions/playbook for containment and eradication.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0003",
+      "name": "Persistence",
+      "description": "The adversary is trying to maintain their foothold. Persistence consists of techniques that adversaries use to keep access to systems across restarts, changed credentials, and other interruptions that could cut off their access."
+    },
+    "technique": {
+      "id": "T1505.003",
+      "name": "Server Software Component: Web Shell",
+      "description": "Adversaries may backdoor web servers with web shells to establish persistent access to systems. A Web shell is a Web script that is placed on an openly accessible Web server to allow an adversary to use the Web server as a gateway into a network. A Web shell may provide a set of functions to execute or a command-line interface on the system that hosts the Web server.",
+      "url": "https://attack.mitre.org/techniques/T1505/003/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1027",
+        "name": "Obfuscated Files or Information",
+        "relevance": "Nearly all known web shell families (Weevely, b374k, WSO) employ heavy obfuscation (base64/gzip encoding, dynamic function name construction, encryption) specifically to evade signature-based detection and antivirus scanning."
+      },
+      {
+        "id": "T1071.001",
+        "name": "Application Layer Protocol: Web Protocols",
+        "relevance": "Some known shell families (notably China Chopper) use a custom, encoded command/response protocol layered over standard HTTP POST requests to communicate between the client tool and the server-side shell."
+      },
+      {
+        "id": "T1059",
+        "name": "Command and Scripting Interpreter",
+        "relevance": "Once a known shell family is confirmed present, active usage of it constitutes command execution and should be cross-checked against WEB-SHELL-002 for behavioral confirmation."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-506",
+        "name": "Embedded Malicious Code"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-SHELL-003 - Known Web Shell Family Signature Match",
+    "search": "index=endpoint OR index=web (signature=\"*China*Chopper*\" OR signature=\"*Backdoor.PHP.WSO*\" OR signature=\"*r57shell*\" OR signature=\"*b374k*\" OR signature=\"*ASPXSpy*\" OR signature=\"*Weevely*\" OR file_hash IN (known_webshell_hashes)) | stats count values(file_path) as paths values(detection_source) as sources by host, signature | eval technique=\"T1505.003\"",
+    "schedule": "*/5 * * * * (every 5 minutes)",
+    "earliest_latest": "earliest=-5m latest=now",
+    "throttling": "No suppression — escalate on first match given Critical severity; deduplicate only exact repeat detections of the same file hash within 60 minutes",
+    "alert_action": "Notable event in Splunk ES; severity mapped to Critical; auto-page on-call SOC analyst and open an incident ticket immediately",
+    "risk_score_contribution": 95,
+    "required_lookups": ["known_webshell_hashes.csv (curated hash list of known web shell family samples)", "known_scanner_ips.csv"]
+  },
+
+  "attack_description": "Rather than a custom-written script, attackers frequently deploy a well-known, publicly available web shell 'kit' — pre-built tools that are widely circulated on hacking forums and in exploit frameworks, offering a full-featured administrative interface (file browser, database client, virtual terminal, privilege escalation helpers) once installed. Because these tools are reused across countless unrelated intrusions, static signatures (file hashes, code patterns, characteristic strings) and known network protocol behaviors have been extensively documented by the security community and antivirus/EDR vendors, making them detectable even when the specific delivery vector (upload, RCE, supply chain) differs.",
+
+  "attack_objective": [
+    "Gain a fully-featured, ready-made remote administration interface on the compromised server without writing custom tooling",
+    "Leverage a shell family's built-in capabilities (file manager, database client, network utilities, privilege escalation helpers) to accelerate post-exploitation",
+    "Blend malicious traffic with a shell family's specific obfuscation/encoding scheme to evade generic signature-based web application firewalls",
+    "Enable rapid, low-effort compromise at scale, since these kits are designed for ease of use even by less sophisticated actors",
+    "In the case of protocol-specific families like China Chopper, communicate with the shell using a purpose-built desktop client that simplifies file management and command execution"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers deploy an off-the-shelf web shell kit (rather than custom code) via any available exploitation vector, then interact with it using the kit's own client tool or a simple browser-based login to the shell's admin panel.",
+    "typical_sequence": [
+      "Attacker gains code execution or upload capability via any exploitation vector (SQLi, file upload, RCE in a CMS plugin, deserialization bug) and deploys a pre-built shell kit rather than writing custom code",
+      "For minimalist families (China Chopper), only a tiny one-line loader is placed on the server; the bulk of the tool's logic lives in the attacker's separate client application, making the server-side artifact extremely small and easy to miss with naive detection",
+      "For full-featured families (WSO, r57shell, b374k), the entire shell — including a password-protected login page and rich admin UI — is uploaded as a single file",
+      "Attacker (or the shell's built-in access control) may password-protect the shell's interface to prevent other attackers from discovering and reusing the same foothold",
+      "Attacker interacts with the shell via a normal browser (for full-featured PHP shells) or via the family's dedicated client tool (for China Chopper and similar minimalist loaders)",
+      "Some families (WSO, b374k) include built-in privilege escalation exploit databases, mailer modules for spam/phishing, or brute-force modules for pivoting to other accounts"
+    ],
+    "tooling_commonly_observed": [
+      "China Chopper (with its dedicated Windows-based client application)",
+      "WSO ('Web Shell by Orb')",
+      "r57shell",
+      "b374k",
+      "ASPXSpy (targeting IIS/.NET environments)",
+      "Weevely (PHP shell with a Python-based client, designed to blend in as normal-looking PHP code)"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker identifies a viable exploitation vector on the target (this rule is agnostic to the initial vector — it detects the resulting shell regardless of how it arrived)."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker selects a pre-built, publicly available web shell kit matched to the target's platform (PHP, ASPX/ASP.NET, JSP) rather than developing custom code."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "The shell kit file is delivered to the server via whatever exploitation vector is available (upload, RCE, deserialization, supply-chain compromise)."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "The delivered file is placed in a web-accessible location and becomes executable by the web server."
+    },
+    {
+      "stage": "Installation",
+      "detail": "The shell kit file itself, once present and reachable via HTTP, constitutes installation of a full persistence and remote administration mechanism."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "The attacker communicates with the shell either via a standard browser session (full-featured PHP/ASPX shells) or via the kit's dedicated client application using its specific encoded protocol (e.g., China Chopper's client-server protocol)."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "Using the shell kit's built-in feature set (file manager, database client, terminal, privilege escalation helpers, mailer), the attacker performs data theft, lateral movement, or further malware deployment."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Antivirus/EDR scan on web server host WEB-PROD-07 flags a newly created file /var/www/html/wp-content/uploads/2026/07/cache.php as 'PHP.Trojan.WSO' based on static signature matching."
+    },
+    {
+      "time_offset": "T+0:00:05",
+      "event": "File integrity monitoring confirms the file was created 6 hours prior to detection, indicating a detection gap during which the shell may have been actively used."
+    },
+    {
+      "time_offset": "T+0:01:00",
+      "event": "SOC pulls Nginx access logs for the file path and finds repeated GET/POST requests over the 6-hour window from source IP 185.220.101.45, consistent with an attacker browsing the WSO shell's password-protected admin interface."
+    },
+    {
+      "time_offset": "T+0:03:00",
+      "event": "Correlated EDR process-creation logs show php-fpm spawning /bin/bash on three occasions during the window, confirming active command execution consistent with WEB-SHELL-002 indicators."
+    },
+    {
+      "time_offset": "T+0:06:00",
+      "event": "Investigation reveals the WSO shell's built-in database client module was used to export the full contents of the 'customers' table, confirmed via database audit logs showing an unusual bulk SELECT from the web application's service account at a matching timestamp."
+    }
+  ],
+
+  "common_payloads": {
+    "china_chopper_minimal_loader": [
+      "<?php @eval($_POST['pass']);?>",
+      "<%@ Page Language=\"Jscript\"%><%eval(Request.Item[\"pass\"],\"unsafe\");%>"
+    ],
+    "wso_identifying_strings": [
+      "WSO 2.x (Web Shell by Orb)",
+      "$auth_pass = (embedded MD5 password hash)",
+      "Character strings: 'wso_version', 'FilesMan', 'Security information'"
+    ],
+    "r57shell_identifying_strings": [
+      "r57shell",
+      "RusH security team hidden shell",
+      "safe_mode bypass functions bundled in the file"
+    ],
+    "b374k_identifying_strings": [
+      "b374k shell",
+      "AES-encrypted payload block with a password-derived key",
+      "Base64-encoded blob preceded by a short PHP decoder stub"
+    ],
+    "aspxspy_identifying_strings": [
+      "ASPXSpy",
+      "Server variable enumeration and IIS-specific process listing functions embedded in a single .aspx file"
+    ],
+    "weevely_identifying_characteristics": [
+      "Single-line, heavily obfuscated PHP with dynamically constructed function names (e.g., $a='str'.'_rot13'; using string concatenation to build function calls)",
+      "Traffic pattern: POST requests with a single obfuscated parameter and base64/rot13-encoded command and response bodies"
+    ]
+  },
+
+  "attack_patterns": [
+    "A file on a web-accessible path whose content, when hashed or pattern-matched, corresponds to a publicly documented web shell kit",
+    "Antivirus/EDR detection name explicitly referencing a known web shell family (e.g., 'PHP.Trojan.WSO', 'Backdoor.ASP.ChopperWebshell', 'PHP.Webshell.r57')",
+    "A password-protected HTML login form served directly from an otherwise unrelated upload/media directory (characteristic of WSO, r57shell, b374k admin panels)",
+    "Extremely small (often under 100 bytes) single-line script files consisting almost entirely of an eval()/assert() call on a POST parameter (characteristic of China Chopper-style minimal loaders)",
+    "POST request bodies containing base64, rot13, or custom-encoded blobs with no readable plaintext command structure (characteristic of Weevely and similar obfuscated shells)",
+    "Repeated requests to the same file from a small, consistent set of source IPs over an extended period, consistent with a specific attacker/client tool maintaining access"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "185.220.101.45 - - [29/Jul/2026:05:00:00 +0000] \"POST /wp-content/uploads/2026/07/cache.php HTTP/1.1\" 200 4821 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"",
+      "185.220.101.45 - - [29/Jul/2026:05:15:22 +0000] \"POST /wp-content/uploads/2026/07/cache.php HTTP/1.1\" 200 132049 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\"",
+      "185.220.101.45 - - [29/Jul/2026:05:45:10 +0000] \"POST /wp-content/uploads/2026/07/cache.php HTTP/1.1\" 200 512 \"-\" \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\""
+    ],
+    "notes": "Full-featured shell kits (WSO, r57shell, b374k) typically produce a large, consistent response body size for their admin panel HTML on each GET/initial POST, then variable sizes for subsequent module actions (file listing, database queries) — a distinctive fingerprint compared to the site's normal page sizes. China Chopper and Weevely-style minimal loaders instead produce very small, near-constant response sizes regardless of the command executed, since the response is just raw command output rather than a rendered admin UI."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | access_combined | antivirus | edr:filescan",
+    "cim_data_model": "Web, Malware",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "http_method",
+      "url / uri_path",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "file_path (EDR/AV field)",
+      "file_hash / md5 / sha256 (EDR/AV field)",
+      "signature (EDR/AV detection name field)",
+      "detection_source (product name: Defender, CrowdStrike, etc.)",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'endpoint')"
+    ],
+    "example_spl_search": "index=endpoint sourcetype=antivirus OR sourcetype=edr:filescan (signature=\"*WSO*\" OR signature=\"*China*Chopper*\" OR signature=\"*r57*\" OR signature=\"*b374k*\" OR signature=\"*ASPXSpy*\" OR signature=\"*Weevely*\") | table _time host file_path signature detection_source",
+    "example_spl_search_secondary": "index=web sourcetype=nginx:plus:access uri_path=\"<confirmed_shell_path_from_av_alert>\" | stats count values(http_user_agent) as agents earliest(_time) as first_seen latest(_time) as last_seen by src_ip"
+  },
+
+  "indicators_of_compromise": [
+    "Antivirus/EDR detection name explicitly matching a known web shell family (WSO, China Chopper, r57shell, b374k, ASPXSpy, Weevely, or equivalent vendor naming)",
+    "File hash matching a curated threat-intelligence list of known web shell samples",
+    "A password-protected admin-style HTML login form served from an unexpected upload/media/cache directory",
+    "Extremely small (near single-line), heavily obfuscated script files in web-accessible directories with no legitimate development history",
+    "Consistent, large response body sizes for a single non-standard path matching the signature of a full-featured shell's rendered admin UI",
+    "Base64/rot13/custom-encoded POST bodies with no readable plaintext structure directed at a single non-standard path",
+    "The same small set of source IPs returning to interact with the identified file over an extended period"
+  ],
+
+  "true_positive_indicators": [
+    "Confirmed antivirus/EDR detection explicitly naming a known web shell family on a production web server file",
+    "File hash exact-matches a documented, publicly known web shell sample in threat intelligence sources",
+    "Manual analysis of the file's decoded/de-obfuscated content reveals functionality consistent with the identified family (e.g., successfully decrypting a b374k AES blob reveals a full admin panel)",
+    "Correlated network/EDR telemetry (per WEB-SHELL-002) confirms the file has been actively used for command execution",
+    "The file's location, permissions, and creation timestamp are inconsistent with legitimate application deployment history"
+  ],
+
+  "false_positive_indicators": [
+    "A security research, honeypot, or dedicated malware-analysis environment intentionally hosting known web shell samples for study (should be on an isolated, non-production network segment and documented)",
+    "An authorized red team engagement that deliberately deployed a known shell kit for adversary emulation purposes (verify against red team calendar and engagement scope)",
+    "A generic/heuristic antivirus signature ('Suspicious.PHP.Generic') triggering on legitimate code that superficially resembles obfuscation techniques (e.g., a legitimate minifier/obfuscator used by a JS/PHP build pipeline) — requires manual analyst review to distinguish from a genuine match on a named family",
+    "A security vendor's own signature test file used to validate that AV/EDR agents are functioning (typically named distinctly, e.g., EICAR-style test strings, and not placed in a real upload directory)"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "File hash exact-matches a documented, known web shell sample AND the file resides in a production web-accessible directory",
+      "confidence": "High (treat as confirmed compromise)"
+    },
+    {
+      "condition": "AV/EDR detection explicitly names a known web shell family (not a generic/heuristic signature)",
+      "confidence": "High"
+    },
+    {
+      "condition": "Manual code review confirms de-obfuscated content matches a known family's functionality even without an exact hash match (e.g., a modified/re-packed variant)",
+      "confidence": "High"
+    },
+    {
+      "condition": "Only a generic/heuristic AV signature triggered, with no family name and no manual confirmation yet",
+      "confidence": "Medium (requires manual review before escalation)"
+    },
+    {
+      "condition": "File is confirmed to reside in a documented, isolated security research/honeypot environment",
+      "confidence": "Low (likely false positive, but verify environment isolation)"
+    },
+    {
+      "condition": "Detection corresponds to a scoped, approved red team engagement",
+      "confidence": "Low (likely a sanctioned exercise, still verify scope and notify red team liaison)"
+    }
+  ],
+
+  "evidence_requirements": [
+    "The full file content, hash (MD5/SHA256), and file system metadata (creation/modification timestamps, permissions, owner) of the matched file",
+    "AV/EDR detection details including the exact signature/detection name and product/vendor",
+    "Nginx/application access logs for all requests to the matched file's path across the full available retention window",
+    "EDR/Sysmon process-creation and network-connection logs from the host for correlation with WEB-SHELL-002 behavioral confirmation",
+    "Threat intelligence lookup on the file hash and any observed source IPs against known campaign/actor associations",
+    "Confirmation of whether the file corresponds to a documented, isolated research environment or an approved red team engagement"
+  ],
+
+  "investigation_steps": [
+    "1. Confirm the exact file path, hash, and AV/EDR detection name/family for the matched file",
+    "2. Determine the file's creation timestamp and cross-reference with deployment/change records to establish how it arrived (upload, RCE, supply chain) and the detection gap duration",
+    "3. Pull the full history of web requests to the matched file's path across all source IPs and the full available log retention window",
+    "4. Correlate request timestamps with EDR/Sysmon process-creation and network-connection events on the host to confirm active usage (cross-reference WEB-SHELL-002)",
+    "5. If safe to do so in an isolated analysis environment, decode/de-obfuscate the file content to confirm the specific family and its full feature set (file manager, database client, mailer, brute-force module, etc.)",
+    "6. Research the identified family and any associated file hash against threat intelligence sources for known campaign or actor attribution",
+    "7. Determine what data, credentials, or systems were accessed using the shell's built-in feature set based on correlated application/database audit logs",
+    "8. Check for additional instances of the same or other known shell families elsewhere in the environment (a single compromise often results in multiple backdoors for redundancy)",
+    "9. Determine all source IPs that have interacted with the file over its lifetime",
+    "10. Given Critical severity and confirmed compromise, immediately proceed to incident_response_playbook containment in parallel with continued investigation",
+    "11. Document the full findings including file hash, identified family, detection gap window, and any confirmed data access for the incident record and breach notification assessment"
+  ],
+
+  "analyst_questions": [
+    "Which specific known web shell family was identified, and what is its documented full feature set?",
+    "How long was the file present before detection (the detection gap), and what activity occurred during that window?",
+    "Does the file hash or any observed source IP correlate with a known threat actor or campaign in threat intelligence sources?",
+    "What data, credentials, or systems were accessed using the shell's capabilities during the confirmed access window?",
+    "Are there other instances of known web shell families elsewhere in the environment (redundant backdoors)?",
+    "Was this detection the result of an approved red team engagement or security research activity rather than a genuine compromise?",
+    "Has the host already been isolated, and has a full compromise assessment of the broader environment been initiated?"
+  ],
+
+  "severity_rationale": "Rated Critical because a positive match on this rule confirms the presence of a fully-featured, publicly documented remote administration and command execution toolkit on a production web server — there is essentially no legitimate scenario for such a file to exist outside an isolated research environment, making this one of the highest-confidence indicators of confirmed compromise available to a SOC, with the added risk that these off-the-shelf kits often provide the attacker significantly more capability (database clients, privilege escalation helpers, mailer modules) than a minimal custom shell would.",
+
+  "business_impact": [
+    "Confirmed, high-capability remote administrative access for the attacker, frequently including built-in database access, file management, and privilege escalation tooling",
+    "Elevated risk of large-scale data exfiltration given the shell kit's built-in bulk data access features (e.g., database client modules)",
+    "Potential for the compromised server to be used as a launchpad for further attacks (mailer modules for phishing/spam, brute-force modules against other systems)",
+    "Reputational and regulatory exposure given the high likelihood of confirmed, significant data access once one of these full-featured kits is in use",
+    "Increased incident response complexity and cost due to the need to fully reverse-engineer the kit's capabilities and determine the complete scope of attacker actions"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Eliminate the root-cause vulnerability that allowed the shell kit to be placed (correlate with the relevant exploitation rule — WEB-SHELL-001, WEB-SQLI-001, WEB-DIR-001, or others depending on the actual delivery vector)",
+      "Apply the principle of least privilege to the web server's service account to limit the blast radius even if a full-featured kit is deployed"
+    ],
+    "network_and_perimeter": [
+      "Deploy network IDS/IPS signatures (e.g., Snort/Suricata community web shell rulesets) capable of detecting known shell families' distinctive network protocols, particularly China Chopper's client-server communication pattern",
+      "Restrict outbound network connectivity from web server hosts to prevent shell kit modules (mailer, tool-download) from functioning even if installed"
+    ],
+    "monitoring_and_detection": [
+      "Deploy and maintain up-to-date antivirus/EDR signatures on all web server hosts, including web-shell-specific detection content, and forward all detections to the SIEM",
+      "Maintain and regularly update a curated internal hash list (known_webshell_hashes.csv) of publicly documented web shell samples for fast correlation",
+      "Enable File Integrity Monitoring on all web-accessible directories to catch newly placed files matching known signatures as early as possible",
+      "Periodically run signature-based web shell scanning tools (e.g., open-source web shell detection scanners) proactively across the environment rather than relying solely on real-time detection"
+    ],
+    "governance": [
+      "Maintain an incident response runbook specifically for confirmed known-web-shell-family compromise, informed by the documented capability set of the most commonly encountered families in the organization's threat landscape",
+      "Follow CISA and Microsoft published guidance on web shell threat hunting and eradication",
+      "Periodically review threat intelligence reporting on newly circulating web shell families and update detection content/hash lists accordingly"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1049",
+      "name": "Antivirus/Antimalware",
+      "application": "Deploy and maintain updated antivirus/EDR agents with web-shell-specific detection signatures on all web server hosts to catch known shell families by static signature."
+    },
+    {
+      "id": "M1047",
+      "name": "Audit",
+      "application": "Regularly scan web-accessible directories with signature-based web shell detection tools to catch known families that may have evaded real-time protections."
+    },
+    {
+      "id": "M1030",
+      "name": "Network Segmentation",
+      "application": "Restrict outbound connectivity from web servers to limit the functionality of shell kit modules (mailer, tool-download, database exfiltration) even if a known family is successfully installed."
+    },
+    {
+      "id": "M1038",
+      "name": "Execution Prevention",
+      "application": "Disable script execution in upload/media directories and apply application allow-listing to prevent known shell kit files from executing even if placed on disk."
+    }
+  ],
+
+  "response_actions": [
+    "Treat any confirmed match against a known web shell family as an active Critical incident requiring immediate isolation, not further monitoring",
+    "Isolate the affected host from the network while preserving the file and all logs for forensic analysis",
+    "Do not rely solely on antivirus auto-quarantine — verify the full detection gap window and whether the shell was actively used before removal",
+    "Retrieve and hash the file for threat intelligence correlation before deletion",
+    "Rotate all credentials and secrets accessible to the compromised web server process, with priority given to database credentials given many known kits include database client modules",
+    "Scan the broader environment for additional instances of the same or other known web shell families (redundant backdoors are common)",
+    "Escalate immediately to Incident Response leadership and follow the incident_response_playbook in full",
+    "Engage threat intelligence resources to determine if the identified family/hash correlates with a known actor or campaign"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Ensure antivirus/EDR agents with web-shell detection content, File Integrity Monitoring, and web access logs from all web server hosts are enabled and forwarded to the SIEM",
+      "Maintain and regularly update a curated hash list of known web shell samples for fast correlation during triage"
+    ],
+    "identification": [
+      "Confirm the file matches a documented known web shell family via hash, AV/EDR signature name, or manual code analysis",
+      "Determine the detection gap window and correlate with web/EDR logs to establish whether the shell was actively used"
+    ],
+    "containment": [
+      "Isolate the affected host from the network immediately",
+      "Block all source IPs observed interacting with the identified file at the firewall/WAF",
+      "Rotate all credentials and secrets accessible to the compromised host, prioritizing database credentials"
+    ],
+    "eradication": [
+      "Remove the identified shell file and scan the broader environment for redundant backdoors of the same or other known families",
+      "Remediate the root-cause vulnerability that allowed the shell kit's delivery",
+      "Verify no additional persistence mechanisms (scheduled tasks, new accounts, additional shells) were established during the active window"
+    ],
+    "recovery": [
+      "Rebuild or restore the affected host from a known-good image rather than attempting in-place cleanup alone",
+      "Reconnect the host to the network only after confirming a clean scan and remediated root-cause vulnerability",
+      "Monitor the environment closely for renewed activity from the same threat actor/toolkit"
+    ],
+    "post_incident": [
+      "Conduct a full post-incident review covering the delivery vector, dwell time, and the specific capabilities of the identified shell kit that the attacker had access to",
+      "Determine data breach notification requirements with legal/compliance teams given the high likelihood of significant data access with full-featured kits",
+      "Add the confirmed file hash and any newly observed variant characteristics to the internal known_webshell_hashes.csv list and update detection content accordingly"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Maintain a continuously updated, curated hash list of known web shell samples (known_webshell_hashes.csv) sourced from threat intelligence feeds and prior incidents",
+    "Deploy EDR/antivirus with vendor-maintained web shell detection content across all web server hosts, and ensure detections are forwarded to the SIEM in near real time",
+    "Correlate this rule with WEB-SHELL-001 (upload) and WEB-SHELL-002 (active usage) to build a complete timeline from delivery through active exploitation",
+    "Periodically run proactive, signature-based web shell scans across all web-accessible directories rather than relying solely on real-time detection, to catch shells that arrived before monitoring was in place",
+    "Track and trend which known web shell families are most frequently encountered in the environment to prioritize detection tuning and threat intelligence subscriptions accordingly"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1505.003 - Server Software Component: Web Shell",
+      "url": "https://attack.mitre.org/techniques/T1505/003/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0003 - Persistence",
+      "url": "https://attack.mitre.org/tactics/TA0003/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-506: Embedded Malicious Code",
+      "url": "https://cwe.mitre.org/data/definitions/506.html"
+    },
+    {
+      "source": "CISA / NSA",
+      "title": "Detect and Prevent Web Shell Malware",
+      "url": "https://www.cisa.gov/news-events/alerts/2020/07/21/nsa-releases-guidance-detecting-web-shell-malware"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Web Shell Attacks Continue to Rise - Microsoft Security Blog",
+      "url": "https://www.microsoft.com/en-us/security/blog/2021/02/11/web-shell-attacks-continue-to-rise/"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Investigate and Remediate Web Shell Attacks - Microsoft Defender Documentation",
+      "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/web-shell-malware"
+    },
+    {
+      "source": "OWASP",
+      "title": "OWASP Top 10 2021 - A03:2021 Injection",
+      "url": "https://owasp.org/Top10/A03_2021-Injection/"
+    }
+  ]
+}

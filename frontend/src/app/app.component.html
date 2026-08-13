@@ -1,0 +1,692 @@
+<canvas id="fx-canvas" aria-hidden="true"></canvas>
+<div class="ambient ambient-a"></div>
+<div class="ambient ambient-b"></div>
+<div class="ambient ambient-c"></div>
+<div class="noise"></div>
+<div class="scanline"></div>
+<div class="impact-layer" aria-hidden="true">
+  <span
+    *ngFor="let impact of clickImpacts"
+    class="impact-mark"
+    [style.left.px]="impact.x"
+    [style.top.px]="impact.y"
+  >
+    <span class="impact-core"></span>
+  </span>
+</div>
+<div class="game-backdrop" aria-hidden="true">
+  <div class="skyline"></div>
+  <div class="grid-floor"></div>
+  <div class="hud-crosshair"></div>
+  <div class="rain rain-a"></div>
+  <div class="rain rain-b"></div>
+</div>
+<div class="weapon-landscape" aria-hidden="true">
+  <span class="weapon-drift weapon-drift-single"></span>
+</div>
+
+<main class="shell" (pointerdown)="registerImpact($event)">
+  <header class="topbar panel">
+    <div class="brand">
+      <div class="brand-mark">⟡</div>
+      <div>
+        <p class="eyebrow">Autonomous SOC AI // Night Ops</p>
+        <h1 class="glitch-title" data-text="Cyber Defense Command Center">
+          Cyber Defense Command Center
+        </h1>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div [class]="statusClass()">
+        <span class="pulse"></span>
+        <span>{{ apiStatusText }}</span>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" [(ngModel)]="fxEnabled" (change)="toggleFx()" />
+        <span>FX</span>
+      </label>
+    </div>
+  </header>
+
+  <section class="command-strip panel" aria-label="Live system telemetry">
+    <div class="ticker-label">
+      <span class="pulse"></span>
+      Live defense fabric
+    </div>
+    <div class="ticker">
+      <div class="ticker-track">
+        <span>Webhook ingestion online</span>
+        <span>Mongo persistence nominal</span>
+        <span>Gemini investigation pipeline armed</span>
+        <span>Splunk context bridge linked</span>
+        <span>SOC verdict validator active</span>
+        <span>Knowledge base response intel loaded</span>
+      </div>
+    </div>
+  </section>
+
+  <nav class="page-nav panel" aria-label="SOC dashboard pages">
+    <button
+      *ngFor="let page of pages"
+      type="button"
+      class="page-link"
+      [class.active]="activePage === page.id"
+      (click)="setPage(page.id)"
+    >
+      <strong>{{ page.label }}</strong>
+      <span>{{ page.deck }}</span>
+    </button>
+  </nav>
+
+  <div class="page-callout">
+    <p class="eyebrow">Active page</p>
+    <h2>{{ currentPageLabel }}</h2>
+  </div>
+
+  <ng-container *ngIf="activePage === 'overview'">
+  <section class="hero-grid">
+    <article class="panel hero-card">
+      <div class="corner-cut top-left"></div>
+      <div class="corner-cut bottom-right"></div>
+      <p class="eyebrow">Threat Operations</p>
+      <div class="hero-title-row">
+        <div>
+          <h2 class="hud-heading">Live SOC posture</h2>
+          <p class="muted">
+            Mongo-backed alert ingestion, Gemini investigations, Splunk context,
+            policy validation, and mitigation intelligence in one game-grade operator surface.
+          </p>
+        </div>
+        <div class="holo-stack" aria-hidden="true">
+          <div class="radar">
+            <span></span>
+            <span></span>
+            <span></span>
+          </div>
+          <div class="orbit orbit-a"></div>
+          <div class="orbit orbit-b"></div>
+        </div>
+      </div>
+      <div class="hero-meta">
+        <div>
+          <span class="label">Backend</span>
+          <strong>{{ backendVersion }}</strong>
+        </div>
+        <div>
+          <span class="label">Last live sync</span>
+          <strong>{{ lastLiveSync }}</strong>
+        </div>
+        <div>
+          <span class="label">Selected rule</span>
+          <strong>{{ selectedAlert?.rule_id || '—' }}</strong>
+        </div>
+      </div>
+    </article>
+
+    <article class="panel signal-card">
+      <div class="corner-cut top-left"></div>
+      <p class="eyebrow">Confirmed TP Coverage</p>
+      <div class="ring-wrap">
+        <div class="ring" [style.--value]="truePositiveRate">
+          <span>{{ truePositiveRate | number:'1.0-1' }}%</span>
+        </div>
+        <div>
+          <h3>{{ truePositiveCount }} / {{ totalOutcomes }}</h3>
+          <p class="muted">unique alert outcomes</p>
+          <div class="spectrum" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <section class="metric-grid">
+    <article class="metric-card panel">
+      <div class="metric-glint"></div>
+      <span class="metric-icon cyan">◇</span>
+      <p>Total alerts</p>
+      <strong>{{ totalAlerts }}</strong>
+    </article>
+    <article class="metric-card panel">
+      <div class="metric-glint"></div>
+      <span class="metric-icon violet">◆</span>
+      <p>Investigations</p>
+      <strong>{{ totalInvestigations }}</strong>
+    </article>
+    <article class="metric-card panel">
+      <div class="metric-glint"></div>
+      <span class="metric-icon green">⬢</span>
+      <p>True positives</p>
+      <strong>{{ stats?.true_positive_count ?? 0 }}</strong>
+    </article>
+    <article class="metric-card panel">
+      <div class="metric-glint"></div>
+      <span class="metric-icon red">⬡</span>
+      <p>False positives</p>
+      <strong>{{ stats?.false_positive_count ?? 0 }}</strong>
+    </article>
+    <article class="metric-card panel">
+      <div class="metric-glint"></div>
+      <span class="metric-icon yellow">⬣</span>
+      <p>Needs more data</p>
+      <strong>{{ stats?.needs_more_data_count ?? 0 }}</strong>
+    </article>
+    <article class="metric-card panel">
+      <div class="metric-glint"></div>
+      <span class="metric-icon violet">◈</span>
+      <p>Needs review</p>
+      <strong>{{ stats?.needs_review_count ?? 0 }}</strong>
+    </article>
+  </section>
+  </ng-container>
+
+  <section *ngIf="activePage === 'alerts'" class="case-guide panel">
+    <div>
+      <span class="case-index">1</span>
+      <p><strong>Select one alert</strong><br />Pick a card from the left list.</p>
+    </div>
+    <div>
+      <span class="case-index">2</span>
+      <p><strong>Read the decision</strong><br />Final verdict, AI verdict, and policy verdict are grouped together.</p>
+    </div>
+    <div>
+      <span class="case-index">3</span>
+      <p><strong>Act on evidence</strong><br />Evidence, MITRE, actions, and playbook all belong to the selected alert.</p>
+    </div>
+  </section>
+
+  <section *ngIf="activePage === 'alerts'" class="workspace-grid case-workspace">
+    <section class="panel table-panel">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Alert Queue</p>
+          <h2>Triggered alerts</h2>
+        </div>
+        <div class="filters">
+          <input
+            type="search"
+            placeholder="Filter alerts..."
+            [(ngModel)]="alertFilter"
+            aria-label="Filter alerts"
+          />
+          <select [(ngModel)]="verdictFilter" aria-label="Filter by verdict">
+            <option value="all">All verdicts</option>
+            <option value="true positive">True Positive</option>
+            <option value="false positive">False Positive</option>
+            <option value="needs more data">Needs More Data</option>
+            <option value="needs analyst review">Needs Analyst Review</option>
+            <option value="pending">Pending</option>
+          </select>
+        </div>
+      </div>
+
+      <nav class="alert-date-nav" aria-label="Choose alert date">
+        <div class="date-nav-title">
+          <span class="eyebrow">View alerts by date</span>
+          <strong>{{ selectedDateLabel }}</strong>
+        </div>
+        <div class="date-nav-buttons">
+          <button
+            type="button"
+            class="date-nav-button today-button"
+            [class.active]="dateFilter === todayDateKey"
+            (click)="setDateFilter(todayDateKey)"
+          >
+            <span>Today</span>
+            <strong>{{ todayAlertCount }}</strong>
+          </button>
+          <button
+            type="button"
+            class="date-nav-button"
+            [class.active]="dateFilter === 'all'"
+            (click)="setDateFilter('all')"
+          >
+            <span>All dates</span>
+            <strong>{{ visibleAlertCount }}</strong>
+          </button>
+          <button
+            *ngFor="let option of historicalAlertDateOptions"
+            type="button"
+            class="date-nav-button history-date-button"
+            [class.active]="dateFilter === option.key"
+            (click)="setDateFilter(option.key)"
+          >
+            <span>{{ option.label }}</span>
+            <strong>{{ option.count }}</strong>
+          </button>
+        </div>
+      </nav>
+
+      <div class="alert-card-list">
+        <section *ngFor="let group of groupedFilteredAlerts" class="alert-date-group">
+          <div class="alert-date-header">
+            <span>{{ group.label }}</span>
+            <strong>{{ group.alerts.length }} alert{{ group.alerts.length === 1 ? '' : 's' }}</strong>
+          </div>
+
+          <button
+            *ngFor="let alert of group.alerts"
+            type="button"
+            class="alert-card"
+            [class.selected]="alert.alert_id === selectedAlertId"
+            (click)="selectAlert(alert)"
+          >
+            <div class="alert-card-top">
+              <div>
+                <p class="eyebrow">{{ fmtDate(alert.created_at) }}</p>
+                <h3>{{ alert.rule_id }}</h3>
+              </div>
+              <span [ngClass]="pillClasses(alert.verdict || alert.analysis_status || 'Pending')">
+                {{ alert.verdict || alert.analysis_status || 'Pending' }}
+              </span>
+            </div>
+            <div class="alert-card-meta">
+              <span>{{ alert.source || 'source unknown' }}</span>
+              <span>{{ alert.severity || 'severity unknown' }}</span>
+              <span>{{ alert.confidence_score ?? '—' }} confidence</span>
+              <span>{{ alert.analysis_status || 'Pending' }}</span>
+            </div>
+            <small>{{ alert.alert_id }}</small>
+            <em *ngIf="alert.guardrail_adjusted">SOC policy adjusted the AI result</em>
+          </button>
+        </section>
+        <div *ngIf="!filteredAlerts.length" class="empty alert-card-empty">
+          <strong *ngIf="dateFilter === todayDateKey">No alerts today</strong>
+          <strong *ngIf="dateFilter !== todayDateKey">No matching alerts</strong>
+          <span>
+            {{ dateFilter === todayDateKey
+              ? 'No alert records have been received for today. Choose All dates to view older alerts.'
+              : 'Change the selected date, verdict, or search filter.' }}
+          </span>
+          <button
+            *ngIf="dateFilter !== 'all'"
+            type="button"
+            class="ghost-button"
+            (click)="setDateFilter('all')"
+          >
+            View all dates
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel detail-panel case-panel">
+      <div class="section-head compact">
+        <div>
+          <p class="eyebrow">Selected Alert Case File</p>
+          <h2>{{ selectedAlert?.rule_id || 'Select an alert' }}</h2>
+        </div>
+        <span class="chip">{{ selectedAlert?.analysis_status || 'idle' }}</span>
+      </div>
+
+      <div *ngIf="!selectedAlert" class="detail-content empty-state">
+        <div>
+          <div class="empty-orb"></div>
+          <p>
+            Choose an alert from the queue. The complete case file will appear here:
+            verdict, investigation, evidence, mitigation, and raw API data.
+          </p>
+        </div>
+      </div>
+
+      <div *ngIf="selectedAlert" class="detail-content case-file">
+        <div class="case-banner">
+          <p class="eyebrow">Everything below belongs to this alert</p>
+          <h3>{{ selectedAlert.alert_id }}</h3>
+          <div class="feature-strip">
+            <span>{{ selectedAlert.rule_id }}</span>
+            <span>{{ selectedAlert.source || 'source unknown' }}</span>
+            <span>{{ selectedAlert.severity || 'severity unknown' }}</span>
+            <span>{{ selectedAlert.analysis_status || 'Pending' }}</span>
+          </div>
+        </div>
+
+        <div class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">01</span>
+            <div>
+              <p class="eyebrow">Identity</p>
+              <h3>Alert metadata</h3>
+            </div>
+          </div>
+          <div class="case-fact-grid">
+            <div *ngFor="let fact of selectedAlertFacts" class="case-fact">
+              <span class="label">{{ fact.label }}</span>
+              <strong>{{ fact.value }}</strong>
+            </div>
+          </div>
+          <div *ngIf="selectedAlertRawSummary.length" class="feature-strip case-raw-strip">
+            <span *ngFor="let item of selectedAlertRawSummary">{{ item.label }}: {{ item.value }}</span>
+          </div>
+        </div>
+
+        <div class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">02</span>
+            <div>
+              <p class="eyebrow">Decision</p>
+              <h3>Final classification for this alert</h3>
+            </div>
+          </div>
+
+          <div *ngIf="selectedInvestigation; else noInvestigationYet" class="detail-metrics case-decision-grid">
+            <div>
+              <span class="label">Final verdict</span>
+              <strong>{{ selectedInvestigation.verdict || '—' }}</strong>
+            </div>
+            <div>
+              <span class="label">Final confidence</span>
+              <strong>{{ selectedInvestigation.confidence_score ?? '—' }}</strong>
+            </div>
+            <div>
+              <span class="label">Confidence level</span>
+              <strong>{{ selectedInvestigation.confidence_level || '—' }}</strong>
+            </div>
+            <div>
+              <span class="label">AI verdict</span>
+              <strong>{{ aiVerdict }}</strong>
+            </div>
+            <div>
+              <span class="label">Policy verdict</span>
+              <strong>{{ policyVerdict }}</strong>
+            </div>
+            <div>
+              <span class="label">Validator</span>
+              <strong>{{ guardrailAdjusted ? 'Adjusted AI result' : 'Accepted' }}</strong>
+            </div>
+          </div>
+
+          <ng-template #noInvestigationYet>
+            <div class="detail-summary">
+              Investigation is not completed yet for this alert. This case file will update
+              automatically when the background analysis finishes.
+            </div>
+          </ng-template>
+        </div>
+
+        <div *ngIf="selectedInvestigation" class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">03</span>
+            <div>
+              <p class="eyebrow">AI Investigation</p>
+              <h3>Summary for this alert</h3>
+            </div>
+          </div>
+          <div class="detail-summary">
+            {{ selectedInvestigation.summary || 'No summary returned.' }}
+          </div>
+        </div>
+
+        <div *ngIf="validation" class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">04</span>
+            <div>
+              <p class="eyebrow">SOC Validation</p>
+              <h3>Why this verdict was accepted or adjusted</h3>
+            </div>
+          </div>
+          <div class="validation-panel">
+            <div class="validation-grid">
+              <div>
+                <span class="label">AI verdict</span>
+                <strong>{{ aiVerdict }}</strong>
+                <small>{{ aiConfidence }} confidence</small>
+              </div>
+              <div>
+                <span class="label">Policy verdict</span>
+                <strong>{{ policyVerdict }}</strong>
+                <small>{{ policyConfidence }} confidence</small>
+              </div>
+              <div>
+                <span class="label">Validator action</span>
+                <strong>{{ guardrailAdjusted ? 'Adjusted' : 'Accepted' }}</strong>
+                <small>deterministic SOC policy</small>
+              </div>
+            </div>
+            <p *ngIf="guardrailReason" class="validation-reason">{{ guardrailReason }}</p>
+            <ul *ngIf="validationReasons.length" class="action-list">
+              <li *ngFor="let reason of validationReasons">{{ reason }}</li>
+            </ul>
+            <div class="feature-strip">
+              <span>src {{ validationFeatures.source_ip || '—' }}</span>
+              <span>raw events {{ validationFeatures.raw_event_count ?? '—' }}</span>
+              <span>attempts {{ validationFeatures.attempts ?? '—' }}</span>
+              <span>{{ validationFeatures.source_is_external ? 'external' : 'internal/unknown' }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div *ngIf="selectedInvestigation" class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">05</span>
+            <div>
+              <p class="eyebrow">Evidence</p>
+              <h3>Evidence tied to this alert</h3>
+            </div>
+          </div>
+          <ul class="evidence-list">
+            <li *ngFor="let item of evidenceItems">{{ item }}</li>
+            <li *ngIf="!evidenceItems.length">No evidence items returned.</li>
+          </ul>
+        </div>
+
+        <div *ngIf="selectedInvestigation" class="case-section two-column-case">
+          <div>
+            <div class="case-section-title">
+              <span class="case-index">06</span>
+              <div>
+                <p class="eyebrow">MITRE</p>
+                <h3>Attack mapping</h3>
+              </div>
+            </div>
+            <ul class="action-list">
+              <li *ngFor="let item of mitreItems">{{ item }}</li>
+              <li *ngIf="!mitreItems.length">No MITRE mapping returned.</li>
+            </ul>
+          </div>
+
+          <div>
+            <div class="case-section-title">
+              <span class="case-index">07</span>
+              <div>
+                <p class="eyebrow">Actions</p>
+                <h3>Recommended next moves</h3>
+              </div>
+            </div>
+            <ul class="action-list">
+              <li *ngFor="let item of recommendedActions">{{ item }}</li>
+              <li *ngIf="!recommendedActions.length">No recommended actions returned.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">08</span>
+            <div>
+              <p class="eyebrow">Playbook</p>
+              <h3>Mitigation for selected rule {{ selectedAlert.rule_id }}</h3>
+            </div>
+          </div>
+          <div class="mitigation-content" [class.empty-state]="!mitigationGroups.length && !responseActions.length">
+            <p *ngIf="!mitigationGroups.length && !responseActions.length">
+              No mitigation guidance loaded for this alert yet.
+            </p>
+            <div *ngIf="mitigationGroups.length" class="mitigation-groups case-mitigation-groups">
+              <article *ngFor="let group of mitigationGroups" class="mitigation-group">
+                <h3>{{ group[0].replaceAll('_', ' ') }}</h3>
+                <ul>
+                  <li *ngFor="let item of group[1]">{{ item }}</li>
+                </ul>
+              </article>
+            </div>
+            <ng-container *ngIf="responseActions.length">
+              <h3>Immediate response actions</h3>
+              <ul class="action-list">
+                <li *ngFor="let item of responseActions">{{ item }}</li>
+              </ul>
+            </ng-container>
+          </div>
+        </div>
+
+        <div class="case-section">
+          <div class="case-section-title">
+            <span class="case-index">09</span>
+            <div>
+              <p class="eyebrow">Raw Objects</p>
+              <h3>Only raw data for this selected alert</h3>
+            </div>
+          </div>
+          <details class="case-raw-details">
+            <summary>Alert JSON</summary>
+            <pre>{{ selectedAlert | json }}</pre>
+          </details>
+          <details *ngIf="selectedInvestigation" class="case-raw-details">
+            <summary>Investigation JSON</summary>
+            <pre>{{ selectedInvestigation | json }}</pre>
+          </details>
+          <details class="case-raw-details">
+            <summary>Mitigation JSON</summary>
+            <pre>{{ mitigationResponse | json }}</pre>
+          </details>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <section *ngIf="activePage === 'investigations'" class="page-panel panel">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Investigation Endpoint</p>
+        <h2>Stored investigation results</h2>
+      </div>
+      <span class="chip cyan">{{ investigationsResponse?.total ?? investigations.length }} records</span>
+    </div>
+
+    <div class="investigation-grid">
+      <article
+        *ngFor="let investigation of investigations"
+        class="investigation-card"
+        [class.selected]="investigation.investigation_id === selectedInvestigation?.investigation_id"
+        (click)="selectedInvestigation = investigation"
+      >
+        <div class="section-head compact">
+          <div>
+            <p class="eyebrow">{{ investigation.rule_id }}</p>
+            <h3>{{ investigation.verdict || 'Unclassified' }}</h3>
+          </div>
+          <span [ngClass]="pillClasses(investigation.confidence_level || 'unscored')">
+            {{ investigation.confidence_score ?? '—' }}
+          </span>
+        </div>
+        <p class="muted">{{ investigation.summary || 'No summary stored.' }}</p>
+        <div class="feature-strip">
+          <span>{{ investigation.status || 'status unknown' }}</span>
+          <span>{{ fmtDate(investigation.created_at) }}</span>
+          <span>{{ investigation.alert_id }}</span>
+        </div>
+      </article>
+      <article *ngIf="!investigations.length" class="investigation-card empty">
+        No investigations returned from MongoDB.
+      </article>
+    </div>
+
+    <div *ngIf="selectedInvestigation" class="raw-json-block">
+      <div class="section-head compact">
+        <div>
+          <p class="eyebrow">Selected investigation JSON</p>
+          <h3>{{ selectedInvestigation.investigation_id }}</h3>
+        </div>
+      </div>
+      <pre>{{ selectedInvestigation | json }}</pre>
+    </div>
+  </section>
+
+  <section *ngIf="activePage === 'analytics'" class="page-panel panel">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Analytics Endpoint</p>
+        <h2>True-positive / false-positive statistics</h2>
+      </div>
+      <span class="chip cyan">/api/v1/analytics/verdict-stats</span>
+    </div>
+
+    <div class="analytics-grid">
+      <article *ngFor="let card of analyticsCards" class="metric-card panel mini-metric">
+        <span class="metric-icon" [ngClass]="card.tone">⬢</span>
+        <p>{{ card.label }}</p>
+        <strong>{{ card.value }}</strong>
+      </article>
+    </div>
+
+    <div class="raw-json-block">
+      <p class="eyebrow">Raw analytics response</p>
+      <pre>{{ stats | json }}</pre>
+    </div>
+  </section>
+
+  <section *ngIf="activePage === 'mitigations'" class="page-panel panel mitigation-panel">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Mitigation Endpoint</p>
+        <h2>Attack mitigation guidance</h2>
+      </div>
+      <span class="chip cyan">{{ mitigationChip }}</span>
+    </div>
+    <div class="mitigation-content" [class.empty-state]="!mitigationGroups.length && !responseActions.length">
+      <p *ngIf="!mitigationGroups.length && !responseActions.length">
+        Select an alert to load rule-specific mitigations from the knowledge base.
+      </p>
+      <div *ngIf="mitigationGroups.length" class="mitigation-groups">
+        <article *ngFor="let group of mitigationGroups" class="mitigation-group">
+          <h3>{{ group[0].replaceAll('_', ' ') }}</h3>
+          <ul>
+            <li *ngFor="let item of group[1]">{{ item }}</li>
+          </ul>
+        </article>
+      </div>
+      <ng-container *ngIf="responseActions.length">
+        <h3>Immediate response actions</h3>
+        <ul class="action-list">
+          <li *ngFor="let item of responseActions">{{ item }}</li>
+        </ul>
+      </ng-container>
+    </div>
+  </section>
+
+  <section *ngIf="activePage === 'endpoints'" class="page-panel panel endpoint-panel">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Raw Endpoint Results</p>
+        <h2>Saved API responses by page</h2>
+      </div>
+      <span class="chip cyan">{{ endpointResultEntries.length }} endpoints</span>
+    </div>
+
+    <div class="endpoint-list endpoint-list-wide">
+      <div *ngFor="let endpoint of endpoints" [class]="endpointClass(endpoint[1])">
+        <span class="dot"></span>
+        <div>
+          <strong>{{ endpoint[0] }}</strong>
+          <small>{{ endpointText(endpoint[1]) }}</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="endpoint-result-grid">
+      <article *ngFor="let result of endpointResultEntries" class="raw-json-block endpoint-result-card">
+        <div class="section-head compact">
+          <div>
+            <p class="eyebrow">{{ result.name }}</p>
+            <h3>{{ result.path }}</h3>
+          </div>
+          <span class="chip">{{ endpointTelemetry[result.path]?.ok ? '200 OK' : 'cached/raw' }}</span>
+        </div>
+        <pre>{{ result.data | json }}</pre>
+      </article>
+    </div>
+  </section>
+</main>

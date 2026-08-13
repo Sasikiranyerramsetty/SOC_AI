@@ -1,0 +1,486 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-ENUM-002",
+    "rule_name": "User Account Enumeration",
+    "description": "Detects user/account enumeration attempts against public-facing web applications by identifying differential application responses (status code, response size, timing, or error message) on login, registration, and password-reset endpoints that allow an attacker to determine whether a given username or email address is a valid, registered account.",
+    "category": "Web Application Attack",
+    "severity": "Medium",
+    "confidence": "Medium",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "Application server logs (auth service, login controller)",
+      "Web Application Firewall (WAF) logs",
+      "Identity provider / SSO logs",
+      "Load balancer / reverse proxy logs"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "User Account Enumeration Attempts",
+    "severity_color": "yellow",
+    "primary_stat": "count of distinct source IPs triggering WEB-ENUM-002 per 24h",
+    "secondary_stats": [
+      "top source IPs by distinct usernames/emails submitted",
+      "targeted endpoints (login, register, forgot-password)",
+      "count of requests using known credential-testing tool user agents",
+      "ratio of 'valid account' vs 'invalid account' responses observed per source IP"
+    ],
+    "recommended_visualizations": [
+      "Time chart: enumeration alert volume over last 24h/7d",
+      "Top 10 table: source_ip, distinct_usernames, targeted_endpoint, count",
+      "Geo map: source IP geolocation for enumeration attempts",
+      "Bar chart: targeted endpoint type distribution (login/register/forgot-password)"
+    ],
+    "suggested_spl": "index=web sourcetype=nginx:plus:access (uri_path=\"/login*\" OR uri_path=\"/register*\" OR uri_path=\"/forgot-password*\") | bin _time span=5m | stats count dc(form_username) as distinct_users by src_ip, uri_path, _time | where count>30 AND distinct_users>20",
+    "drill_down_fields": ["src_ip", "uri_path", "status", "http_user_agent"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "Focus on volume and diversity of usernames/emails submitted from a single source rather than a single request in isolation",
+      "Determine whether the application actually leaks a distinguishable signal between valid and invalid accounts (different status code, message text, response size, or timing) — this materially changes both the true-positive likelihood and the remediation advice",
+      "Always check for an authorized scanning/pentest exception before recommending escalation",
+      "Prefer citing specific fields (src_ip, uri_path, distinct usernames tried, response differences) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing",
+      "Note that this activity commonly precedes a credential stuffing or password spraying campaign — flag that possibility explicitly"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level",
+      "Reference the relevant MITRE technique (T1589.001) and tactic (TA0043) in the explanation",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically, including watching for a follow-on brute-force campaign using the harvested usernames"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-ENUM-002, which fires when Nginx/application logs show a single source IP submitting a large number of distinct usernames or email addresses to a login, registration, or password-reset endpoint in a short window, seeking to determine which are valid registered accounts based on differing application responses (e.g., 'invalid password' vs 'account not found', differing HTTP status codes, or timing differences). It maps to MITRE ATT&CK T1589.001 (Gather Victim Identity Information: Credentials) under tactic TA0043 (Reconnaissance), and is a precursor technique commonly followed by credential stuffing or password spraying (T1110). When an analyst or AI system reviews an alert matched to this rule, the key task is to determine whether the target application actually discloses a validity signal (the root cause vulnerability, mapped to CWE-203/CWE-204) and whether the source IP subsequently pivoted into authentication attempts using the harvested usernames. Use the investigation_steps, analyst_questions, and response_actions sections to drive the next actions.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0043",
+      "name": "Reconnaissance",
+      "description": "The adversary is trying to gather information they can use to plan future operations. Reconnaissance consists of techniques that involve adversaries actively or passively gathering information that can be used to support targeting."
+    },
+    "technique": {
+      "id": "T1589.001",
+      "name": "Gather Victim Identity Information: Credentials",
+      "description": "Adversaries may gather credentials that can be used during targeting. Account credentials gathered by adversaries may be different from the credentials used to compromise a specific system, and may be leveraged for a different purpose, such as direct access to victim resources or as replacement credentials that may be used for cover in the event of another actor discovering the account.",
+      "url": "https://attack.mitre.org/techniques/T1589/001/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1110",
+        "name": "Brute Force",
+        "relevance": "Usernames confirmed as valid through enumeration are commonly fed into follow-on password spraying (T1110.003) or credential stuffing (T1110.004) campaigns."
+      },
+      {
+        "id": "T1589.002",
+        "name": "Gather Victim Identity Information: Email Addresses",
+        "relevance": "Enumeration against registration/forgot-password endpoints is frequently used specifically to validate which email addresses are registered accounts."
+      },
+      {
+        "id": "T1598",
+        "name": "Phishing for Information",
+        "relevance": "Confirmed valid usernames/emails are often used to craft targeted phishing campaigns against real employees or customers."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-203",
+        "name": "Observable Discrepancy"
+      },
+      {
+        "id": "CWE-204",
+        "name": "Observable Response Discrepancy"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-ENUM-002 - User Account Enumeration Detected",
+    "search": "index=web sourcetype=nginx:plus:access (uri_path=\"/login*\" OR uri_path=\"/register*\" OR uri_path=\"/forgot-password*\" OR uri_path=\"/api/v1/users/exists*\") | bin _time span=5m | stats count as attempts dc(form_username) as distinct_users values(status) as statuses by src_ip, uri_path, _time | where attempts>30 AND distinct_users>20",
+    "schedule": "*/5 * * * * (every 5 minutes)",
+    "earliest_latest": "earliest=-5m latest=now",
+    "throttling": "Suppress duplicate alerts for the same src_ip + uri_path combination for 30 minutes",
+    "alert_action": "Notable event in Splunk ES; severity mapped to Medium (auto-escalate to High if followed within 1 hour by a brute-force/credential-stuffing pattern from the same source IP); assign to SOC Tier 1 queue",
+    "risk_score_contribution": 50,
+    "required_lookups": ["known_scanner_ips.csv (allow-list of authorized pentest/scanner source IPs)"]
+  },
+
+  "attack_description": "User Account Enumeration occurs when a web application's login, registration, or password-reset functionality inadvertently reveals whether a given username or email address corresponds to a valid, registered account — for example, by returning 'invalid password' for existing accounts but 'user not found' for non-existent ones, by returning different HTTP status codes, or by exhibiting measurably different response timing (e.g., due to a password hash comparison only occurring for valid accounts). Attackers automate submission of large username/email lists against these endpoints to build a verified list of valid accounts, which is then used to focus subsequent credential-based attacks.",
+
+  "attack_objective": [
+    "Build a list of confirmed valid usernames or email addresses registered on the target application",
+    "Reduce the search space for follow-on password spraying or credential stuffing attacks by focusing only on confirmed valid accounts",
+    "Identify specific employees or customers (e.g., via email format guessing) for targeted phishing or social engineering",
+    "Determine whether a specific high-value target (executive, admin account) has an account on the platform",
+    "Validate leaked credential lists (from third-party breaches) against the target application prior to launching credential stuffing"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers script large numbers of requests against authentication-adjacent endpoints, varying only the username/email field, and analyze response differences to classify each as valid or invalid.",
+    "typical_sequence": [
+      "Attacker assembles a candidate username/email list (common name patterns, company email format guesses, or a leaked breach corpus)",
+      "Automated script submits each candidate to the login endpoint with a fixed, incorrect password, or to the registration/forgot-password endpoint alone",
+      "Script records the exact response (status code, response body text, response size, and timing) for each candidate",
+      "Attacker analyzes results for a distinguishing signal: e.g., 'Invalid password' (valid account) vs. 'No account found' (invalid account), or a measurable timing delta caused by password hashing only occurring on valid accounts",
+      "Confirmed valid accounts are compiled into a target list",
+      "Target list is handed off to a password spraying or credential stuffing campaign, or used for targeted phishing"
+    ],
+    "tooling_commonly_observed": [
+      "Custom Python/requests or Burp Suite Intruder scripts iterating a username/email wordlist",
+      "Burp Suite Intruder with 'Sniper' or 'Cluster bomb' attack modes",
+      "Hydra / Medusa configured for enumeration mode",
+      "Browser automation frameworks (Selenium, Puppeteer) used to enumerate via the registration form's client-side validation"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker identifies the target's login, registration, and password-reset endpoints and gathers or generates a candidate list of usernames/emails."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker scripts an automated request loop that submits each candidate and captures the exact response for later differential analysis."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "Requests are submitted via POST to the login/registration/password-reset endpoint, one candidate per request (or occasionally batched via an API)."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "The application's differential response (message text, status code, or timing) is exploited to classify each candidate as a valid or invalid account."
+    },
+    {
+      "stage": "Installation",
+      "detail": "Not applicable directly; this technique produces a data asset (validated account list) rather than a foothold."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "Not applicable directly to this technique alone."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "The validated account list is used to launch a focused password spraying/credential stuffing campaign or targeted phishing, achieving the attacker's ultimate initial-access or data-theft objective."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Source IP 203.0.113.212 begins submitting POST requests to /login with a fixed incorrect password and a sequentially varying username field."
+    },
+    {
+      "time_offset": "T+0:02:00",
+      "event": "Within 2 minutes, 250 distinct usernames have been submitted from the same source IP; the majority receive HTTP 200 with body text 'Invalid username or password' while 14 receive HTTP 200 with body text 'Incorrect password' (a distinguishable signal for valid accounts)."
+    },
+    {
+      "time_offset": "T+0:05:30",
+      "event": "Source IP shifts to targeting /forgot-password with the same 14 confirmed usernames, receiving a 'Reset link sent' confirmation for all of them (secondary confirmation of validity)."
+    },
+    {
+      "time_offset": "T+0:20:00",
+      "event": "Source IP begins a password spraying campaign (see WEB-BRUTE detection scope) against the 14 confirmed valid usernames using a small set of common passwords, one attempt per account to avoid lockout thresholds."
+    }
+  ],
+
+  "common_payloads": {
+    "candidate_username_formats": [
+      "admin",
+      "administrator",
+      "test",
+      "jdoe",
+      "j.doe@company.com",
+      "john.doe@company.com",
+      "support@company.com"
+    ],
+    "enumeration_endpoints_targeted": [
+      "POST /login (username=<candidate>&password=WrongPassword123!)",
+      "POST /register (email=<candidate>&password=Test1234!)",
+      "POST /forgot-password (email=<candidate>)",
+      "GET /api/v1/users/exists?email=<candidate>"
+    ],
+    "distinguishing_response_examples": [
+      "\"Invalid username or password\" (generic - safe) vs \"Incorrect password\" (leaks validity)",
+      "HTTP 200 for existing account vs HTTP 404 for non-existent account on /api/v1/users/exists",
+      "\"An account with that email already exists\" on /register (leaks validity for registered emails)",
+      "\"If an account exists, a reset link has been sent\" (safe, generic) vs \"Reset link sent to j***@company.com\" (leaks validity by echoing masked email only for valid accounts)"
+    ]
+  },
+
+  "attack_patterns": [
+    "A single source IP submitting a large number of distinct username/email values to the same authentication-adjacent endpoint within a short window",
+    "Fixed or near-fixed password value paired with a rapidly varying username field (as opposed to brute force, which is the reverse)",
+    "Requests distributed across login, registration, and password-reset endpoints from the same source in sequence, cross-validating the same candidate list",
+    "Consistent, small, measurable timing difference between responses for valid vs. invalid accounts (timing side-channel)",
+    "Automation-characteristic request timing (near-constant intervals) and absence of normal browser artifacts (missing cookies, no CSS/JS asset requests)",
+    "Follow-on authentication attempts against only the subset of usernames previously confirmed as valid"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "203.0.113.212 - - [29/Jul/2026:13:00:00 +0000] \"POST /login HTTP/1.1\" 200 187 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.212 - - [29/Jul/2026:13:00:00 +0000] \"POST /login HTTP/1.1\" 200 165 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.212 - - [29/Jul/2026:13:00:01 +0000] \"POST /login HTTP/1.1\" 200 187 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.212 - - [29/Jul/2026:13:05:32 +0000] \"POST /forgot-password HTTP/1.1\" 200 143 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.212 - - [29/Jul/2026:13:05:33 +0000] \"POST /forgot-password HTTP/1.1\" 200 143 \"-\" \"python-requests/2.31.0\""
+    ],
+    "notes": "Nginx access logs alone typically cannot show the response body text that reveals the enumeration signal (invalid password vs. user not found); the response body size (body_bytes_sent) is often the only proxy available at this layer. Correlate with application-layer authentication logs, which usually log an explicit 'reason' field (e.g., invalid_password vs. user_not_found), to confirm the enumeration signal definitively."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | access_combined | app:auth",
+    "cim_data_model": "Authentication, Web",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "http_method",
+      "url / uri_path",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "form_username / user",
+      "app_auth_reason (application-layer field: invalid_password | user_not_found | account_locked)",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'auth')"
+    ],
+    "example_spl_search": "index=web sourcetype=nginx:plus:access uri_path=\"/login\" | bin _time span=5m | stats count as attempts dc(form_username) as distinct_users by src_ip, _time | where attempts>30 AND distinct_users>20 | sort -attempts",
+    "example_spl_search_secondary": "index=auth sourcetype=app:auth | stats count by src_ip, user, app_auth_reason | where app_auth_reason=\"invalid_password\" | stats dc(user) as valid_users_identified by src_ip | where valid_users_identified>10"
+  },
+
+  "indicators_of_compromise": [
+    "Single source IP submitting requests with dozens to hundreds of distinct usernames/emails to a login, registration, or password-reset endpoint within minutes",
+    "Fixed or templated password value paired with varying usernames (inverse of a brute-force/credential-stuffing pattern)",
+    "Non-browser User-Agent (python-requests, curl, Go-http-client) submitting form-based authentication requests",
+    "Distinguishable response size or status code clusters within a single source IP's request burst",
+    "The same source IP targeting multiple authentication-adjacent endpoints (login, register, forgot-password) with an overlapping candidate list",
+    "A subsequent, narrower authentication attempt burst from the same source IP using only a small subset of the previously enumerated usernames"
+  ],
+
+  "true_positive_indicators": [
+    "Clear differential responses (status code, message text, or response size) observed between at least two distinct clusters of usernames submitted by the same source IP",
+    "Non-interactive, scripted request timing (regular intervals, no page-load artifacts) combined with a large distinct-username count",
+    "Confirmed pivot from enumeration to a targeted authentication attempt against only the previously-flagged valid usernames",
+    "Known automation tooling User-Agent or absence of a User-Agent entirely",
+    "Source IP has no legitimate business reason to test large numbers of usernames (e.g., not a bulk account-provisioning script from an internal/trusted IP range)"
+  ],
+
+  "false_positive_indicators": [
+    "Security scanning conducted by an authorized internal vulnerability assessment or penetration testing team (verify against change management / pentest schedule)",
+    "Legitimate bulk user-provisioning or account-migration scripts run by IT operations from an internal/trusted source IP",
+    "Load testing or QA automation exercising the login/registration endpoints with synthetic accounts",
+    "A single user repeatedly mistyping their own username/email while attempting to log in (low distinct-username count, not a large enumeration burst)",
+    "Password manager auto-fill or browser extension retry behavior generating a modest number of near-duplicate requests"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "Confirmed differential response signal (message text or status code) between account clusters AND non-browser User-Agent",
+      "confidence": "High"
+    },
+    {
+      "condition": "Enumeration burst followed within a short window by targeted authentication attempts against the same narrowed username subset",
+      "confidence": "High"
+    },
+    {
+      "condition": "High distinct-username volume from a single source IP but no confirmed differential signal identified yet",
+      "confidence": "Medium"
+    },
+    {
+      "condition": "Source IP matches an allow-listed authorized scanner/pentest IP in known_scanner_ips.csv",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Source IP is an internal/trusted IP range associated with known account-provisioning automation",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Low distinct-username count consistent with a single legitimate user's login mistakes",
+      "confidence": "Low (likely false positive)"
+    }
+  ],
+
+  "evidence_requirements": [
+    "Full list of usernames/emails submitted by the source IP during the alerting window, with response status codes and, if available, response body text",
+    "Application-layer authentication logs showing the specific reason code (invalid_password vs. user_not_found vs. account_locked) for each attempt",
+    "Source IP reputation/threat intel lookup result",
+    "WAF log entry (if a WAF is deployed) showing whether the enumeration requests were blocked, allowed, or rate-limited",
+    "Any subsequent authentication attempts (successful or failed) from the same source IP against the confirmed valid usernames",
+    "Confirmation from the application team on whether the endpoint's response behavior was already known to differ between valid and invalid accounts"
+  ],
+
+  "investigation_steps": [
+    "1. Identify the source IP(s), geolocation, and ASN/hosting provider of the enumeration burst; check reputation against threat intelligence feeds (VirusTotal, AbuseIPDB, internal TIP)",
+    "2. Pull the full list of usernames/emails submitted along with response codes/sizes and, where available, application-layer reason codes",
+    "3. Determine whether a genuine differential signal exists between responses for different candidates (confirming the application is vulnerable to enumeration)",
+    "4. Check the User-Agent and request timing pattern for automation characteristics",
+    "5. Pivot in Splunk to view all activity from the source IP across the full session window (index=web src_ip=<ip> | sort _time) to reconstruct the reconnaissance timeline",
+    "6. Determine which specific usernames/emails were flagged as valid by the attacker's methodology",
+    "7. Check whether the source IP (or any other IP) subsequently attempted authentication against the confirmed valid usernames (potential password spraying/credential stuffing follow-on)",
+    "8. Correlate with WAF logs (if present) to determine whether the enumeration traffic was rate-limited or blocked",
+    "9. Notify account owners of confirmed-valid usernames if a follow-on authentication attack is detected, and consider forcing a password reset or enabling MFA",
+    "10. Document findings including the enumerated account list, then escalate per severity if a follow-on authentication campaign is confirmed"
+  ],
+
+  "analyst_questions": [
+    "How many distinct usernames/emails were submitted, and how many were flagged as valid based on a differential response?",
+    "What specific response signal (message text, status code, response size, or timing) revealed account validity?",
+    "Is the source IP associated with known scanning infrastructure, a Tor exit node, VPN, or a previously flagged malicious actor?",
+    "Did the same source IP (or a related one) subsequently attempt authentication against the confirmed valid usernames?",
+    "Was the enumeration traffic blocked or rate-limited by the WAF/load balancer, or did it reach the application unimpeded?",
+    "Is there any authorized penetration test, bug bounty, internal QA, or account-provisioning process scheduled that could explain this traffic?",
+    "Are any of the confirmed valid accounts privileged (admin, finance, executive) and therefore higher priority for proactive protection?",
+    "Should the affected accounts be forced through a password reset or have MFA enforced as a precaution?"
+  ],
+
+  "severity_rationale": "Rated Medium because account enumeration alone does not grant unauthorized access, but it is a well-documented precursor (OWASP-recognized) to targeted password spraying, credential stuffing, and phishing campaigns; severity should be escalated to High whenever the enumeration is confirmed to be followed by an actual authentication attack against the harvested account list.",
+
+  "business_impact": [
+    "Increased risk of successful account takeover via subsequent password spraying or credential stuffing focused only on confirmed valid accounts",
+    "Exposure of which employees or customers hold accounts on the platform, useful to attackers for targeted phishing/social engineering",
+    "Potential regulatory concern if the enumerated identities constitute PII (e.g., email addresses) disclosed through an application flaw",
+    "Reputational risk if a subsequent account takeover campaign succeeds and is publicly attributed to the enumeration weakness",
+    "Operational load on authentication infrastructure during high-volume enumeration bursts"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Return identical, generic responses (status code, message text, and response size) for both valid and invalid accounts on login, registration, and password-reset endpoints",
+      "Ensure password verification is performed (or an equivalent constant-time operation is executed) even for non-existent usernames to eliminate timing side-channels",
+      "Avoid echoing any part of the submitted email/username back in password-reset confirmation messages",
+      "Implement CAPTCHA or proof-of-work challenges after a small number of failed attempts from the same source to slow automated enumeration"
+    ],
+    "network_and_perimeter": [
+      "Deploy rate limiting per source IP and per endpoint on login, registration, and password-reset routes",
+      "Deploy a Web Application Firewall (WAF) or bot-management solution capable of detecting credential-testing automation patterns"
+    ],
+    "monitoring_and_detection": [
+      "Enable and centralize application-layer authentication logs (with explicit reason codes) into the SIEM alongside web server logs",
+      "Alert on high distinct-username submission volume per source IP within a short window",
+      "Track and alert on any pivot from an enumeration pattern into an authentication attack pattern from the same source"
+    ],
+    "governance": [
+      "Include account enumeration test cases in the SDLC and periodic penetration testing per the OWASP Testing Guide",
+      "Enforce multi-factor authentication (MFA) organization-wide to reduce the impact of any successfully enumerated and later-compromised account",
+      "Educate the development team on the risk of observable response discrepancies (CWE-203/204) in authentication flows"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1036",
+      "name": "Account Use Policies",
+      "application": "Enforce account lockout, rate limiting, and CAPTCHA challenges on authentication-adjacent endpoints to slow or stop automated enumeration and any follow-on brute-force attempts."
+    },
+    {
+      "id": "M1032",
+      "name": "Multi-factor Authentication",
+      "application": "Require MFA for all accounts so that a successfully enumerated and later-guessed password is insufficient for account takeover."
+    },
+    {
+      "id": "M1050",
+      "name": "Exploit Protection",
+      "application": "Deploy a WAF/bot-management layer to detect and throttle high-volume, low-diversity credential-testing traffic patterns."
+    },
+    {
+      "id": "M1017",
+      "name": "User Training",
+      "application": "Train development teams to design authentication flows that return uniform responses regardless of account validity, avoiding CWE-203/204 class weaknesses."
+    }
+  ],
+
+  "response_actions": [
+    "Immediately verify whether the source IP is an authorized scanner/pentest source before taking blocking action",
+    "Rate-limit or temporarily block the offending source IP at the WAF/firewall/load balancer if malicious intent is confirmed",
+    "Compile the list of usernames/emails confirmed as valid by the attacker's methodology for proactive account protection",
+    "Notify affected account owners and consider forcing a password reset or enabling MFA for confirmed-enumerated accounts, especially privileged ones",
+    "Notify the application owner/development team of the response-discrepancy vulnerability for remediation",
+    "Escalate to Incident Response if the enumeration is confirmed to be followed by an active authentication attack (password spraying/credential stuffing)"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Ensure Nginx, application authentication, and WAF logging are enabled, time-synchronized (NTP), and forwarded to the SIEM with explicit auth reason codes",
+      "Maintain a current list of privileged/high-value accounts that require expedited protection if enumerated"
+    ],
+    "identification": [
+      "Confirm the alert via raw log review and validate that a genuine differential response signal exists, distinguishing this from normal login-failure noise",
+      "Determine scope: which endpoints were targeted and how many accounts were confirmed valid"
+    ],
+    "containment": [
+      "Rate-limit or block the offending source IP(s) at the WAF/firewall/load balancer",
+      "Temporarily enable stricter throttling/CAPTCHA on the affected authentication endpoints"
+    ],
+    "eradication": [
+      "Remediate the application to return uniform responses across valid and invalid accounts on all authentication-adjacent endpoints",
+      "Remove any timing side-channel by ensuring constant-time processing regardless of account existence"
+    ],
+    "recovery": [
+      "Force password resets and/or enable MFA for accounts confirmed to have been enumerated, particularly privileged accounts",
+      "Monitor confirmed-enumerated accounts closely for authentication attempts over the following weeks"
+    ],
+    "post_incident": [
+      "Conduct a post-incident review and update detection content based on the observed enumeration technique",
+      "Track remediation of the response-discrepancy vulnerability to closure via the vulnerability management program",
+      "Consider notifying affected users if there is evidence of a subsequent successful account compromise"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Correlate this rule with authentication-failure and brute-force detections to identify when enumeration transitions into an active credential attack against the harvested account list",
+    "Tune thresholds to reduce noise from authorized account-provisioning automation by maintaining an allow-list of known internal source IP ranges",
+    "Add a companion detection for timing-based enumeration (statistically significant response-time differential between candidate clusters) where message-based signals have been remediated",
+    "Enrich alerts with threat intelligence IP/domain reputation to auto-prioritize alerts from known-malicious infrastructure",
+    "Periodically retest authentication, registration, and password-reset endpoints for response-discrepancy regressions after each deployment"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1589.001 - Gather Victim Identity Information: Credentials",
+      "url": "https://attack.mitre.org/techniques/T1589/001/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0043 - Reconnaissance",
+      "url": "https://attack.mitre.org/tactics/TA0043/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1110 - Brute Force",
+      "url": "https://attack.mitre.org/techniques/T1110/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-204: Observable Response Discrepancy",
+      "url": "https://cwe.mitre.org/data/definitions/204.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "OWASP Top 10 2021 - A07:2021 Identification and Authentication Failures",
+      "url": "https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/"
+    },
+    {
+      "source": "OWASP",
+      "title": "Testing for Account Enumeration and Guessable User Account (OWASP Testing Guide)",
+      "url": "https://owasp.org/www-project-web-security-testing-guide/"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Azure AD / Entra ID Password Spray and Enumeration Guidance",
+      "url": "https://learn.microsoft.com/en-us/security/zero-trust/develop/identity-lifecycle"
+    },
+    {
+      "source": "CISA",
+      "title": "Alert AA23-025A - Enhanced Monitoring to Detect APT Activity Targeting Outlook Online (credential harvesting context)",
+      "url": "https://www.cisa.gov/news-events/cybersecurity-advisories"
+    }
+  ]
+}

@@ -1,0 +1,510 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-GQL-001",
+    "rule_name": "GraphQL Introspection and Query Abuse",
+    "description": "Detects abuse of GraphQL API endpoints on public-facing web applications, including unauthorized schema introspection queries, deeply nested/batched queries used for denial-of-service, and injection attempts delivered through GraphQL query variables.",
+    "category": "Web Application Attack",
+    "severity": "High",
+    "confidence": "Medium-High",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "GraphQL server/application logs (Apollo Server, GraphQL Yoga, Hasura, graphql-ruby)",
+      "Web Application Firewall (WAF) logs",
+      "API Gateway logs",
+      "Database audit logs (where GraphQL resolvers map to SQL/NoSQL backends)"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "GraphQL API Abuse Attempts",
+    "severity_color": "orange",
+    "primary_stat": "count of distinct source IPs triggering WEB-GQL-001 per 24h",
+    "secondary_stats": [
+      "count of introspection queries (__schema/__type) observed",
+      "top source IPs by query depth/complexity",
+      "count of batched query requests exceeding normal thresholds",
+      "count of requests containing SQL/NoSQL injection patterns in GraphQL variables"
+    ],
+    "recommended_visualizations": [
+      "Time chart: GraphQL abuse alert volume over last 24h/7d",
+      "Top 10 table: source_ip, query_depth, query_complexity_score, count",
+      "Geo map: source IP geolocation for GraphQL abuse attempts",
+      "Bar chart: abuse category distribution (introspection/DoS-nesting/batching/injection)"
+    ],
+    "suggested_spl": "index=web sourcetype=nginx:plus:access uri_path=\"/graphql\" (uri_query=\"*__schema*\" OR uri_query=\"*__type*\") | timechart span=1h count by src_ip",
+    "drill_down_fields": ["src_ip", "uri_path", "status", "http_user_agent", "graphql_operation_name"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "Distinguish benign development/testing introspection traffic (internal IP, expected client) from external, unauthenticated introspection against a production endpoint",
+      "Evaluate query depth/complexity and batching count against the true_positive_indicators before concluding a denial-of-service intent",
+      "Check whether injection-style payloads inside GraphQL variables reached a resolver that performs raw database queries, which would elevate this to a SQLi/NoSQLi-class incident",
+      "Always check for an authorized scanning/pentest exception before recommending escalation",
+      "Prefer citing specific fields (src_ip, graphql_operation_name, query depth, response time/size) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level",
+      "Reference the relevant MITRE technique (T1190) and tactic (TA0001) in the explanation",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-GQL-001, which fires when Nginx/application logs show abuse of a GraphQL API endpoint (typically /graphql or /api/graphql), including: unauthorized introspection queries (__schema, __type) that enumerate the full API schema; deeply nested or aliased queries and large batched query arrays designed to exhaust server resources (GraphQL-specific denial-of-service); and injection-style payloads placed inside GraphQL query variables that are passed unsanitized into backend resolvers (SQL/NoSQL injection via GraphQL). It maps to MITRE ATT&CK T1190 (Exploit Public-Facing Application) under tactic TA0001 (Initial Access), with introspection abuse also related to T1592 (Gather Victim Host Information) reconnaissance. When an analyst or AI system reviews an alert matched to this rule, distinguish between the three abuse categories (introspection/recon, resource-exhaustion/DoS, and injection) since each has a different root cause and remediation: introspection should be disabled or authenticated in production, excessive query depth/complexity needs query-cost limiting, and injection requires the same parameterization fixes as classic SQL injection. Use the investigation_steps, analyst_questions, and response_actions sections to drive the next actions.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0001",
+      "name": "Initial Access",
+      "description": "The adversary is trying to get into your network. Initial Access consists of techniques that use various entry vectors to gain their first foothold within a network."
+    },
+    "technique": {
+      "id": "T1190",
+      "name": "Exploit Public-Facing Application",
+      "description": "Adversaries may attempt to exploit a weakness in an Internet-facing computer or program using software, data, or commands in order to cause unintended or unanticipated behavior. The weakness in the system can be a bug, a glitch, or a design vulnerability. These applications are often websites, but can include databases (like SQL), standard services (like SMB or SSH), network device administration and management protocols, and any other applications with Internet-accessible open sockets.",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1592",
+        "name": "Gather Victim Host Information",
+        "relevance": "GraphQL introspection queries reveal the complete API schema (types, fields, mutations, relationships), effectively handing the attacker a map of the application's data model and functionality."
+      },
+      {
+        "id": "T1499",
+        "name": "Endpoint Denial of Service",
+        "relevance": "Deeply nested, aliased, or batched GraphQL queries can be crafted to consume disproportionate server/database resources, causing a resource-exhaustion denial of service."
+      },
+      {
+        "id": "T1213",
+        "name": "Data from Information Repositories",
+        "relevance": "Once the schema is known via introspection, attackers can craft queries to bulk-extract data through legitimately exposed but under-restricted GraphQL fields (excessive data exposure)."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-943",
+        "name": "Improper Neutralization of Special Elements in Data Query Logic"
+      },
+      {
+        "id": "CWE-400",
+        "name": "Uncontrolled Resource Consumption"
+      },
+      {
+        "id": "CWE-200",
+        "name": "Exposure of Sensitive Information to an Unauthorized Actor"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-GQL-001 - GraphQL Introspection/Injection/DoS Abuse Detected",
+    "search": "index=web sourcetype=nginx:plus:access uri_path=\"/graphql\" (uri_query=\"*__schema*\" OR uri_query=\"*__type*\" OR uri_query=\"*UNION*SELECT*\" OR uri_query=\"*$where*\" OR uri_query=\"*\\\\$ne*\") | eval technique=\"T1190\" | stats count min(_time) as first_seen max(_time) as last_seen values(http_user_agent) as user_agents by src_ip | where count >= 1",
+    "schedule": "*/5 * * * * (every 5 minutes)",
+    "earliest_latest": "earliest=-5m latest=now",
+    "throttling": "Suppress duplicate alerts for the same src_ip for 30 minutes",
+    "alert_action": "Notable event in Splunk ES; severity mapped to High; assign to SOC Tier 1 queue",
+    "risk_score_contribution": 75,
+    "required_lookups": ["known_scanner_ips.csv (allow-list of authorized pentest/scanner source IPs)"]
+  },
+
+  "attack_description": "GraphQL Introspection and Query Abuse encompasses a family of attacks against GraphQL API endpoints that exploit the flexibility of the GraphQL query language. This includes: (1) introspection abuse, where an attacker queries __schema or __type meta-fields to enumerate the entire API's types, fields, queries, and mutations without authentication; (2) resource-exhaustion abuse, where deeply nested, heavily aliased, or large batched queries are submitted to consume disproportionate server or database resources; and (3) injection abuse, where attacker-controlled input passed through GraphQL query variables reaches a backend resolver that builds a raw SQL/NoSQL query without proper parameterization, resulting in classic injection.",
+
+  "attack_objective": [
+    "Enumerate the complete API schema (types, fields, queries, mutations, relationships) via introspection to plan further attacks",
+    "Discover hidden or undocumented mutations/queries not exposed in client-side application code",
+    "Exhaust server or database resources via deeply nested/aliased/batched queries, causing denial of service",
+    "Bypass rate limiting by batching many logical operations into a single HTTP request (query batching abuse)",
+    "Inject malicious payloads through query variables to manipulate backend SQL/NoSQL queries",
+    "Bulk-extract data through legitimately exposed fields lacking proper field-level authorization (excessive data exposure)"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers first fingerprint and map the GraphQL schema via introspection, then craft targeted queries to extract data, exhaust resources, or inject malicious payloads based on what the schema reveals.",
+    "typical_sequence": [
+      "Attacker locates the GraphQL endpoint (commonly /graphql, /api/graphql, /v1/graphql) via reconnaissance or content enumeration",
+      "Attacker submits an introspection query (__schema { types { name fields { name } } }) to enumerate the full schema if introspection is not disabled in production",
+      "Using tools such as GraphQL Voyager, InQL, or graphql-cop, the attacker visualizes the schema and identifies sensitive or under-protected fields/mutations",
+      "Attacker crafts deeply nested or aliased queries (query aliasing to repeat the same expensive field hundreds of times in one request) to test for resource-exhaustion vulnerabilities",
+      "Attacker submits batched queries (an array of multiple operations in one HTTP POST) to bypass simple per-request rate limiting",
+      "Attacker inserts SQL/NoSQL metacharacters or operators (e.g., MongoDB $where, $ne, $gt) into query variables to test whether resolvers pass input unsanitized to the database layer",
+      "Once a working technique is confirmed, attacker automates bulk data extraction or sustained resource-exhaustion attacks"
+    ],
+    "tooling_commonly_observed": [
+      "GraphQL Voyager / GraphQL Playground / GraphiQL (used for schema exploration)",
+      "InQL Scanner (Burp Suite extension for GraphQL)",
+      "graphql-cop",
+      "clairvoyance (schema extraction even with introspection disabled, via error-message inference)",
+      "Custom Python/requests scripts submitting crafted query/mutation payloads"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker discovers the GraphQL endpoint and determines whether introspection is enabled."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker builds queries tailored to the discovered schema: targeted data-extraction queries, deeply nested/aliased queries for DoS, or injection payloads for vulnerable variables."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "Crafted GraphQL queries/mutations are delivered via POST requests to the GraphQL endpoint, typically as JSON bodies with 'query' and 'variables' fields."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "The GraphQL server executes the query as submitted: introspection reveals the schema, nested/batched queries overload resolvers, or injected variables reach a raw database query."
+    },
+    {
+      "stage": "Installation",
+      "detail": "Not typically applicable directly; a successful injection could theoretically be chained to write access if the resolver permits mutations with insufficient authorization."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "Not typically applicable directly to this technique alone."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "Bulk data exfiltration through over-permissive fields, denial of service against the API/database tier, or unauthorized data access/modification via injection."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Source IP 198.51.100.63 sends an introspection query to POST /graphql: {\"query\": \"{__schema{types{name fields{name}}}}\"}, receiving a full schema dump in the response."
+    },
+    {
+      "time_offset": "T+0:01:20",
+      "event": "Source IP identifies a 'users' query and an 'orders' query with nested relationships from the schema dump and begins crafting targeted extraction queries."
+    },
+    {
+      "time_offset": "T+0:03:45",
+      "event": "Source IP submits a deeply nested aliased query (a0: users{orders{items{product{reviews{author{orders{...}}}}}}}) repeated 50 times via aliasing in a single request, causing elevated response latency (resource-exhaustion probe)."
+    },
+    {
+      "time_offset": "T+0:06:10",
+      "event": "Source IP submits a query with a variable payload {\"filter\": {\"$where\": \"this.password.length > 0\"}} against a MongoDB-backed resolver, testing for NoSQL injection."
+    },
+    {
+      "time_offset": "T+0:08:00",
+      "event": "Source IP begins automated bulk pagination of the 'users' query (id, email, passwordHash) using cursor-based pagination to exfiltrate the full user table through an under-restricted field."
+    }
+  ],
+
+  "common_payloads": {
+    "introspection_queries": [
+      "{\"query\": \"{__schema{types{name fields{name}}}}\"}",
+      "{\"query\": \"query IntrospectionQuery { __schema { queryType { name } mutationType { name } types { ...FullType } } }\"}",
+      "{\"query\": \"{__type(name: \\\"User\\\"){name fields{name type{name}}}}\"}"
+    ],
+    "nested_query_dos": [
+      "{\"query\": \"{users{orders{items{product{reviews{author{orders{items{product{name}}}}}}}}}}\"}",
+      "{\"query\": \"{a0:users{id} a1:users{id} a2:users{id} ... a999:users{id}}\"}"
+    ],
+    "batched_query_abuse": [
+      "[{\"query\": \"{login(username:\\\"admin\\\",password:\\\"pass1\\\"){token}}\"}, {\"query\": \"{login(username:\\\"admin\\\",password:\\\"pass2\\\"){token}}\"}, {\"query\": \"...hundreds more...\"}]"
+    ],
+    "injection_via_variables": [
+      "{\"query\": \"query($id: String){user(id:$id){email}}\", \"variables\": {\"id\": \"1' OR '1'='1\"}}",
+      "{\"query\": \"query($filter: JSON){users(filter:$filter){email}}\", \"variables\": {\"filter\": {\"$where\": \"this.password.length > 0\"}}}",
+      "{\"query\": \"query($filter: JSON){users(filter:$filter){email}}\", \"variables\": {\"filter\": {\"password\": {\"$ne\": null}}}}"
+    ],
+    "field_suggestion_abuse": [
+      "{\"query\": \"{usre{id}}\" }  -- deliberately misspelled field to trigger 'did you mean user?' schema-leaking error suggestions when introspection is disabled"
+    ]
+  },
+
+  "attack_patterns": [
+    "POST requests to /graphql or similar endpoints containing __schema or __type in the query body",
+    "Query bodies with abnormally deep nesting (multiple levels of the same or related types repeated)",
+    "Heavy use of GraphQL aliasing to repeat the same expensive field many times within a single request",
+    "Single HTTP POST containing a JSON array of many independent query/mutation operations (batching abuse)",
+    "SQL/NoSQL metacharacters or operators ($where, $ne, $gt, ', --, UNION) present inside the 'variables' JSON object rather than the query structure itself",
+    "Deliberately misspelled field names used to elicit schema-revealing 'did you mean' suggestion errors when introspection is disabled",
+    "Elevated response time or elevated database load correlating with a specific source IP's GraphQL requests"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "198.51.100.63 - - [29/Jul/2026:15:00:00 +0000] \"POST /graphql HTTP/1.1\" 200 48213 \"-\" \"python-requests/2.31.0\"",
+      "198.51.100.63 - - [29/Jul/2026:15:03:45 +0000] \"POST /graphql HTTP/1.1\" 200 1523 \"-\" \"python-requests/2.31.0\"",
+      "198.51.100.63 - - [29/Jul/2026:15:06:10 +0000] \"POST /graphql HTTP/1.1\" 500 342 \"-\" \"python-requests/2.31.0\"",
+      "198.51.100.63 - - [29/Jul/2026:15:08:00 +0000] \"POST /graphql HTTP/1.1\" 200 98221 \"-\" \"python-requests/2.31.0\""
+    ],
+    "notes": "GraphQL requests are almost always POST requests with the query/mutation and variables in the JSON body, not the URL query string; Nginx access logs alone will show only the endpoint path and response metadata (status, size, timing). Full visibility into the query text and variables requires request-body logging at the WAF/API-gateway/application layer, which is essential for confirming introspection, nested-query, and injection abuse."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | app:graphql",
+    "cim_data_model": "Web",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "http_method",
+      "url / uri_path (typically /graphql)",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "graphql_operation_name (application-layer field)",
+      "graphql_query_depth (application-layer field)",
+      "graphql_query_complexity_score (application-layer field)",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'api')"
+    ],
+    "example_spl_search": "index=web sourcetype=nginx:plus:access uri_path=\"/graphql\" | stats count avg(bytes) as avg_response_size max(bytes) as max_response_size by src_ip | sort -max_response_size",
+    "example_spl_search_secondary": "index=api sourcetype=app:graphql (graphql_query_depth>10 OR graphql_query_complexity_score>1000) | table _time src_ip graphql_operation_name graphql_query_depth graphql_query_complexity_score"
+  },
+
+  "indicators_of_compromise": [
+    "POST requests to the GraphQL endpoint containing __schema or __type introspection meta-fields from an external, unauthenticated source",
+    "Requests with abnormally large response sizes correlating to a schema dump or bulk data extraction",
+    "Elevated response latency or backend resource utilization correlating with requests from a specific source IP",
+    "Query bodies exhibiting excessive nesting depth or repeated field aliasing beyond normal client application behavior",
+    "Single requests containing a JSON array of many independent operations (batching)",
+    "SQL/NoSQL operator syntax present within GraphQL variable payloads",
+    "Non-browser/automation User-Agent (python-requests, curl, custom scripts) issuing repeated GraphQL POST requests",
+    "Sequential/paginated requests systematically walking through a data-returning query (cursor/offset incrementing) at high volume"
+  ],
+
+  "true_positive_indicators": [
+    "Introspection query successfully returns a full or partial schema to an external, unauthenticated caller in a production environment",
+    "Confirmed elevated resource consumption (response latency, CPU/DB load) correlating directly with a specific source IP's deeply nested or batched queries",
+    "Injection payload in a query variable produces a database error, a measurable timing delay, or an unexpected data return, indicating unsanitized use in a backend query",
+    "Systematic, automated pagination through a data-returning query at a volume inconsistent with legitimate application usage (bulk exfiltration pattern)",
+    "Known GraphQL security testing tool signatures (InQL, graphql-cop, clairvoyance) present in requests"
+  ],
+
+  "false_positive_indicators": [
+    "Introspection queries originating from the organization's own frontend development tooling (GraphQL Playground/GraphiQL) in a non-production environment, or from an internal/trusted IP performing legitimate API documentation generation",
+    "Security scanning conducted by an authorized internal vulnerability assessment or penetration testing team (verify against change management / pentest schedule)",
+    "Legitimate client applications that use query batching or moderate nesting as an intentional, approved performance optimization",
+    "API monitoring/health-check tooling issuing a small, fixed introspection query to verify schema version deployment",
+    "Load testing tools run by QA/performance engineering generating high query volume against staging environments sharing production logging infrastructure"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "External, unauthenticated introspection query succeeds against a production GraphQL endpoint",
+      "confidence": "High"
+    },
+    {
+      "condition": "Confirmed resource-exhaustion correlation (latency/CPU spike) tied to a specific source IP's nested/batched queries",
+      "confidence": "High"
+    },
+    {
+      "condition": "Injection payload in variables produces a database error or measurable behavioral change",
+      "confidence": "High"
+    },
+    {
+      "condition": "Single introspection query from an internal/trusted IP range with no follow-on abuse",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Source IP matches an allow-listed authorized scanner/pentest IP in known_scanner_ips.csv",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Moderate query nesting/batching consistent with a known, approved client application pattern",
+      "confidence": "Low-Medium"
+    }
+  ],
+
+  "evidence_requirements": [
+    "Full raw GraphQL request body (query, operationName, and variables) for the alerting event(s) — requires WAF/API gateway/application-level body logging",
+    "HTTP response status code, response body size, and response time for the same request(s)",
+    "Application-layer GraphQL execution metrics (query depth, complexity score, resolver execution time) if instrumented",
+    "Source IP reputation/threat intel lookup result",
+    "WAF/API gateway log entry showing whether the request was blocked, allowed, or rate-limited",
+    "Database audit log entries showing the actual query executed against the backend if an injection payload is suspected to have reached the database layer",
+    "Confirmation from the application team on whether introspection is intentionally enabled in the affected environment"
+  ],
+
+  "investigation_steps": [
+    "1. Identify the source IP(s), geolocation, and ASN/hosting provider of the request(s); check reputation against threat intelligence feeds (VirusTotal, AbuseIPDB, internal TIP)",
+    "2. Pull the full raw GraphQL request body (query, variables) from WAF/API gateway/application logs to determine the exact operation attempted",
+    "3. Classify the abuse type: introspection/recon, resource-exhaustion/DoS, or injection via variables",
+    "4. For introspection: confirm whether the environment is production and whether introspection should be disabled; determine what schema information was disclosed",
+    "5. For resource-exhaustion: correlate the request timestamp with backend CPU/DB latency metrics to confirm actual resource impact",
+    "6. For injection: check whether the payload reached a raw SQL/NoSQL query in application or database logs, and whether it altered query behavior or returned unexpected data",
+    "7. Check the User-Agent and request pattern for known GraphQL security testing tool signatures (InQL, graphql-cop, clairvoyance)",
+    "8. Pivot in Splunk to view all activity from the source IP across the full session window to reconstruct the reconnaissance/exploitation timeline",
+    "9. Correlate with WAF/API gateway logs to determine whether the request was blocked or passed through",
+    "10. Assess whether any bulk data extraction occurred by reviewing response sizes and pagination patterns for data-returning queries",
+    "11. Determine business impact scope: what data or functionality does the exposed schema/field reveal or allow access to?",
+    "12. Document findings and payload evidence, then escalate per severity if data access/exfiltration or confirmed DoS impact is found"
+  ],
+
+  "analyst_questions": [
+    "Is introspection intentionally enabled in this environment (e.g., internal dev/staging), or was it expected to be disabled?",
+    "What specific types, fields, or mutations were disclosed by the introspection response, and do any expose sensitive data or administrative functionality?",
+    "Was there a measurable performance/resource impact (latency, CPU, DB load) correlating with the suspicious request(s)?",
+    "Did the injection payload in the GraphQL variables produce a database error, timing change, or unexpected data return?",
+    "Is the source IP associated with known scanning infrastructure, a Tor exit node, VPN, or a previously flagged malicious actor?",
+    "Was the request blocked by a WAF/API gateway, or did it reach the GraphQL server and resolvers unmodified?",
+    "Is there any authorized penetration test, bug bounty, or vulnerability scan scheduled that could explain this traffic?",
+    "Does the affected GraphQL field/resolver have proper field-level authorization, or does it expose more data than the requesting user should be entitled to?",
+    "What is the sensitivity of data reachable through the abused query/field (customer PII, credentials, financial records)?"
+  ],
+
+  "severity_rationale": "Rated High because GraphQL abuse can lead directly to full API schema disclosure (enabling further targeted attacks), denial of service against the application/database tier through resource-exhaustion queries, and classic injection-class data compromise when variables are passed unsanitized to backend resolvers — all without requiring prior authentication in many misconfigured deployments. This aligns with OWASP API Security Top 10 concerns around excessive data exposure, lack of resource/rate limiting, and injection.",
+
+  "business_impact": [
+    "Full disclosure of the API's internal data model and functionality via introspection, materially aiding further attacks",
+    "Denial of service or severe performance degradation of the application and backend database from resource-exhaustion queries",
+    "Unauthorized disclosure of customer PII, credentials, or business data via injection or excessive data exposure through under-restricted fields",
+    "Financial loss from regulatory fines, incident response costs, and potential fraud resulting from stolen data",
+    "Reputational damage if a GraphQL-based data breach or outage is publicly attributed to the organization"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Disable GraphQL introspection in production environments, or require authentication/authorization to access it",
+      "Implement query depth limiting, query complexity/cost analysis, and a maximum query size to prevent resource-exhaustion attacks",
+      "Disable or strictly limit query batching, or apply per-operation rate limiting within a batched request",
+      "Use parameterized queries/prepared statements in all resolvers; never build raw SQL/NoSQL queries by concatenating variable input",
+      "Enforce field-level and object-level authorization in resolvers so a valid query cannot return data the requester is not entitled to",
+      "Disable or sanitize 'did you mean' field-suggestion behavior in production to prevent schema leakage even with introspection disabled"
+    ],
+    "network_and_perimeter": [
+      "Deploy a GraphQL-aware Web Application Firewall or API gateway capable of parsing query structure to enforce depth/complexity limits and detect introspection abuse",
+      "Apply rate limiting per source IP/API key at the gateway layer for GraphQL endpoints",
+      "Require API keys or authenticated sessions for all non-public GraphQL operations"
+    ],
+    "monitoring_and_detection": [
+      "Enable and centralize GraphQL request/response logging (including query and variables) into the SIEM with sufficient retention for investigation",
+      "Instrument the GraphQL server to emit query depth and complexity metrics for each request and alert on threshold breaches",
+      "Alert on injection-pattern operators (SQL/NoSQL) appearing in GraphQL variables"
+    ],
+    "governance": [
+      "Include GraphQL-specific test cases (introspection, depth/complexity abuse, injection via variables) in SAST/DAST and penetration testing scope",
+      "Maintain an approved schema/field authorization matrix reviewed whenever new types or fields are added",
+      "Follow OWASP API Security Top 10 and GraphQL-specific cheat sheet guidance during API design reviews"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1050",
+      "name": "Exploit Protection",
+      "application": "Deploy a GraphQL-aware WAF/API gateway to enforce query depth/complexity limits and block introspection and injection payloads before they reach resolvers."
+    },
+    {
+      "id": "M1030",
+      "name": "Network Segmentation",
+      "application": "Expose only necessary GraphQL operations externally; keep administrative or internal-only schema operations restricted to internal networks."
+    },
+    {
+      "id": "M1051",
+      "name": "Update Software",
+      "application": "Keep the GraphQL server library (Apollo Server, graphql-js, Hasura, etc.) patched to benefit from built-in depth-limiting and security fixes."
+    },
+    {
+      "id": "M1016",
+      "name": "Vulnerability Scanning",
+      "application": "Regularly scan the GraphQL API for introspection exposure, missing query cost limits, and injection flaws using SAST/DAST and GraphQL-specific tools."
+    }
+  ],
+
+  "response_actions": [
+    "Immediately verify whether the source IP/request is authorized internal tooling or an approved scanner before taking blocking action",
+    "Block or rate-limit the offending source IP at the WAF/API gateway if malicious intent is confirmed",
+    "If introspection is confirmed enabled in production without authorization, disable it immediately or require authentication for it",
+    "If a resource-exhaustion query is actively degrading service, throttle or block the query pattern/source IP and apply emergency depth/complexity limits",
+    "If injection is confirmed to have reached the database, treat any accessed data as compromised and rotate any exposed credentials",
+    "Notify the API/application owner of the vulnerable resolver or missing query-cost control for remediation",
+    "Escalate to Incident Response if confirmed data exfiltration or sustained denial-of-service impact is identified"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Ensure GraphQL request/response logging (including query and variables), WAF, and API gateway logs are enabled, time-synchronized (NTP), and forwarded to the SIEM",
+      "Maintain an up-to-date schema authorization matrix and a documented list of environments where introspection is intentionally enabled"
+    ],
+    "identification": [
+      "Confirm the alert via raw log/request-body review and classify the abuse type (introspection, DoS, injection)",
+      "Determine scope: single request vs. sustained campaign, single field/resolver vs. broad schema abuse"
+    ],
+    "containment": [
+      "Block or rate-limit the offending source IP(s) at the WAF/API gateway/firewall",
+      "Apply emergency query depth/complexity limits or disable the specific vulnerable query/mutation if actively exploited",
+      "Disable introspection immediately if found unintentionally enabled in production"
+    ],
+    "eradication": [
+      "Remediate the vulnerable resolver with parameterized queries and proper field/object-level authorization",
+      "Implement permanent query depth/complexity limiting and batching restrictions",
+      "Remove any rogue data or unauthorized changes made via a mutation, if applicable"
+    ],
+    "recovery": [
+      "Restore normal service levels and confirm database/application performance has returned to baseline after containment of a DoS-style attack",
+      "Re-enable the affected query/mutation only after confirming the fix via code review and targeted retesting",
+      "Monitor the affected endpoint and source IP ranges closely for repeat activity for an extended period post-incident"
+    ],
+    "post_incident": [
+      "Conduct a post-incident review / lessons-learned session and update detection content based on observed attacker TTPs",
+      "Determine data breach notification requirements with legal/compliance teams if sensitive data exposure is confirmed",
+      "Track remediation of the root-cause vulnerability (missing depth limits, exposed introspection, unsanitized resolver input) to closure via the vulnerability management program"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Correlate this rule with WAF/API gateway block/allow events to reduce false positives and confirm exploitation attempts that bypassed perimeter controls",
+    "Instrument the GraphQL server to emit query depth/complexity scores as structured log fields for reliable, low-false-positive DoS detection",
+    "Maintain an allow-list of internal/trusted IPs and known development tooling to reduce noise from legitimate introspection use",
+    "Add a companion detection correlating GraphQL injection indicators with downstream database error logs to confirm resolver-level impact",
+    "Periodically review and update detection signatures as GraphQL schema evolves and as attackers adopt new abuse techniques (e.g., alias-based batching, persisted query bypass)"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1190 - Exploit Public-Facing Application",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0001 - Initial Access",
+      "url": "https://attack.mitre.org/tactics/TA0001/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-943: Improper Neutralization of Special Elements in Data Query Logic",
+      "url": "https://cwe.mitre.org/data/definitions/943.html"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-400: Uncontrolled Resource Consumption",
+      "url": "https://cwe.mitre.org/data/definitions/400.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "OWASP API Security Top 10",
+      "url": "https://owasp.org/API-Security/editions/2023/en/0x00-header/"
+    },
+    {
+      "source": "OWASP",
+      "title": "GraphQL Cheat Sheet",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html"
+    },
+    {
+      "source": "CISA",
+      "title": "Secure by Design Alert: Eliminating Injection Vulnerabilities in Software",
+      "url": "https://www.cisa.gov/resources-tools/resources/secure-design-alert-eliminating-sql-injection-vulnerabilities-software"
+    },
+    {
+      "source": "Microsoft",
+      "title": "API Security Guidance - Microsoft Learn",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design"
+    }
+  ]
+}

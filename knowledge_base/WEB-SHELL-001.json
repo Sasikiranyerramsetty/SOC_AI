@@ -1,0 +1,506 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-SHELL-001",
+    "rule_name": "Web Shell Upload Attempt",
+    "description": "Detects attempts to upload a web shell to a public-facing web application via vulnerable file-upload functionality, identifying suspicious file extensions, double extensions, MIME-type mismatches, and known web shell content signatures submitted through multipart/form-data upload requests.",
+    "category": "Web Application Attack",
+    "severity": "Critical",
+    "confidence": "Medium-High",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "Application server logs (PHP-FPM, Node.js, Tomcat)",
+      "Web Application Firewall (WAF) logs",
+      "File integrity monitoring (FIM) logs",
+      "Endpoint Detection and Response (EDR) logs on the web server host",
+      "Antivirus/AMSI scan logs on the upload directory"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "Web Shell Upload Attempts",
+    "severity_color": "red",
+    "primary_stat": "count of distinct source IPs triggering WEB-SHELL-001 per 24h",
+    "secondary_stats": [
+      "top targeted upload endpoints",
+      "count of uploads with executable extensions (.php, .jsp, .aspx) disguised as images",
+      "count of uploads flagged by antivirus/FIM as malicious",
+      "count of successful uploads (HTTP 200/201) followed by a request to the uploaded file path"
+    ],
+    "recommended_visualizations": [
+      "Time chart: web shell upload alert volume over last 24h/7d",
+      "Top 10 table: source_ip, upload_endpoint, filename, count",
+      "Geo map: source IP geolocation for upload attempts",
+      "Bar chart: upload bypass technique distribution (double extension/null byte/MIME spoof/content-type mismatch)"
+    ],
+    "suggested_spl": "index=web sourcetype=nginx:plus:access http_method=POST (uri_path=\"*upload*\" OR uri_path=\"*/media*\") status=200 | regex uri_query=\"\\.(php|phtml|php5|jsp|jspx|asp|aspx|ashx)\" | timechart span=1h count by src_ip",
+    "drill_down_fields": ["src_ip", "uri_path", "uploaded_filename", "status", "http_user_agent"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "Treat any successful (2xx) upload of a server-executable file type (.php, .jsp, .aspx, .asp, .cgi) to a web-accessible directory as a critical, time-sensitive event requiring immediate verification",
+      "Check whether the uploaded file was subsequently requested/executed (a GET to the uploaded path) — this is the strongest single confirmation of successful web shell deployment",
+      "Weigh file extension, declared Content-Type, and actual file content/magic bytes together; attackers routinely spoof the Content-Type header to disguise an executable script as an image",
+      "Always check for an authorized scanning/pentest exception before recommending escalation, but do not delay containment recommendations while confirming this for a Critical-severity rule",
+      "Prefer citing specific fields (src_ip, uploaded filename, declared content-type, destination path, status) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level",
+      "Reference the relevant MITRE technique (T1505.003) and tactic (TA0003) in the explanation",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically, prioritizing immediate containment guidance given the Critical severity of a successful upload"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-SHELL-001, which fires when logs show an attempt (successful or blocked) to upload a server-executable script (PHP, JSP, ASP/ASPX, CGI, or similarly interpretable file type) through a web application's file-upload functionality, typically via disguising the file as an image or document using double extensions, null-byte tricks, or a spoofed Content-Type/MIME header. It maps to MITRE ATT&CK T1505.003 (Server Software Component: Web Shell) under tactic TA0003 (Persistence) — the moment of upload is the installation step of what is ultimately a persistence and remote-access mechanism. When an analyst or AI system reviews an alert matched to this rule, the single most important question is whether the upload succeeded (2xx response) AND whether the uploaded file was subsequently accessed/executed; if both are true, this should be treated as a confirmed Critical incident requiring immediate isolation regardless of any other context, since a functioning web shell grants an attacker arbitrary code execution on the host. Use the investigation_steps, analyst_questions, and response_actions sections to drive the next actions, and the incident_response_playbook for full lifecycle handling.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0003",
+      "name": "Persistence",
+      "description": "The adversary is trying to maintain their foothold. Persistence consists of techniques that adversaries use to keep access to systems across restarts, changed credentials, and other interruptions that could cut off their access."
+    },
+    "technique": {
+      "id": "T1505.003",
+      "name": "Server Software Component: Web Shell",
+      "description": "Adversaries may backdoor web servers with web shells to establish persistent access to systems. A Web shell is a Web script that is placed on an openly accessible Web server to allow an adversary to use the Web server as a gateway into a network. A Web shell may provide a set of functions to execute or a command-line interface on the system that hosts the Web server.",
+      "url": "https://attack.mitre.org/techniques/T1505/003/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1190",
+        "name": "Exploit Public-Facing Application",
+        "relevance": "Web shell upload is typically the exploitation vector: a vulnerable file-upload feature is the public-facing application flaw being exploited to achieve initial code execution."
+      },
+      {
+        "id": "T1059",
+        "name": "Command and Scripting Interpreter",
+        "relevance": "Once uploaded and executed, most web shells provide a command execution interface, allowing the attacker to run arbitrary OS commands through the web server process."
+      },
+      {
+        "id": "T1027",
+        "name": "Obfuscated Files or Information",
+        "relevance": "Web shell code is frequently obfuscated (base64/gzip encoding, string splitting, dynamic function construction) to evade signature-based detection and AV scanning."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-434",
+        "name": "Unrestricted Upload of File with Dangerous Type"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-SHELL-001 - Web Shell Upload Attempt Detected",
+    "search": "index=web sourcetype=nginx:plus:access http_method=POST (uri_path=\"*upload*\" OR uri_path=\"*/media*\" OR uri_path=\"*/attachment*\") | regex uri_query=\"(?i)\\.(php\\d?|phtml|pht|jsp|jspx|asp|aspx|ashx|cgi)(\\.|$)\" | eval technique=\"T1505.003\" | stats count min(_time) as first_seen max(_time) as last_seen values(status) as statuses by src_ip, uri_path | where count >= 1",
+    "schedule": "*/2 * * * * (every 2 minutes)",
+    "earliest_latest": "earliest=-2m latest=now",
+    "throttling": "No suppression window — every match is significant given Critical severity; deduplicate only exact repeat events within 60 seconds",
+    "alert_action": "Notable event in Splunk ES; severity mapped to Critical; auto-page on-call SOC analyst and open an incident ticket immediately",
+    "risk_score_contribution": 95,
+    "required_lookups": ["known_scanner_ips.csv (allow-list of authorized pentest/scanner source IPs)"]
+  },
+
+  "attack_description": "A Web Shell Upload occurs when an attacker exploits a vulnerable file-upload feature (e.g., profile picture upload, document attachment, CMS media library) to place a server-executable script — most commonly written in PHP, JSP, or ASP/ASPX — into a web-accessible directory. Once uploaded, the attacker requests the file directly via HTTP, causing the web server to execute it as a script rather than serve it as static content, granting the attacker a persistent, remotely accessible command execution interface on the server.",
+
+  "attack_objective": [
+    "Achieve remote code execution on the web server by exploiting insufficient file-type validation in an upload feature",
+    "Establish a persistent, easily re-accessible backdoor that survives across sessions and application restarts",
+    "Bypass client-side and naive server-side file-extension checks using double extensions, null bytes, or Content-Type spoofing",
+    "Position a foothold for privilege escalation, lateral movement, or deployment of additional tooling",
+    "Avoid detection by disguising the uploaded file as a benign image, document, or media asset"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers exploit a file-upload feature by manipulating the filename, extension, and Content-Type header to smuggle an executable script past validation, then immediately verify execution by requesting the uploaded file.",
+    "typical_sequence": [
+      "Attacker identifies a file-upload feature (profile photo, document attachment, CMS media/plugin upload) during reconnaissance or content enumeration",
+      "Attacker tests the upload's validation logic by submitting a benign file first, then a file with a disallowed extension to observe the rejection behavior/error message",
+      "Attacker attempts common bypass techniques: double extensions (shell.php.jpg), null-byte injection (shell.php%00.jpg on legacy stacks), case manipulation (shell.PHP), alternate executable extensions (.phtml, .pht, .php5), or spoofing the Content-Type header to image/jpeg while uploading PHP content",
+      "Attacker may embed valid image magic bytes (e.g., GIF89a header) at the start of the file followed by PHP code, to pass basic content-type sniffing (GIFAR/polyglot technique)",
+      "Upon a successful upload response (200/201, or a returned file URL/path), the attacker immediately issues a GET request to the uploaded file's presumed path to test for code execution",
+      "If execution is confirmed, the attacker interacts with the web shell to execute further commands, upload additional tooling, or establish a more robust backdoor"
+    ],
+    "tooling_commonly_observed": [
+      "Burp Suite Repeater/Intruder for manual upload bypass testing",
+      "Custom Python/requests scripts automating extension/Content-Type bypass permutations",
+      "weevely (web shell generation and interaction client)",
+      "Metasploit modules targeting known CMS/plugin file-upload vulnerabilities"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker locates a file-upload feature and determines the file types, size limits, and validation logic in place."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker prepares a malicious script (PHP/JSP/ASPX web shell) disguised via extension trickery, Content-Type spoofing, or polyglot file content to bypass validation."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "The disguised web shell file is delivered via a multipart/form-data POST request to the vulnerable upload endpoint."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "Insufficient server-side validation accepts the file and stores it in a web-accessible directory under a predictable or disclosed path."
+    },
+    {
+      "stage": "Installation",
+      "detail": "The uploaded file itself constitutes installation of the web shell; no further action is required for it to exist on disk within the web root."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "The attacker requests the uploaded file via HTTP, triggering server-side execution, and uses the resulting interface as an ongoing command-and-control channel."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "Arbitrary command execution, credential theft, lateral movement, data exfiltration, or deployment of additional malware using the web shell as the access vector."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Source IP 203.0.113.201 uploads a benign JPEG to POST /account/upload-avatar to observe normal application behavior."
+    },
+    {
+      "time_offset": "T+0:01:15",
+      "event": "Source uploads a file named shell.php.jpg with PHP web shell content and Content-Type: image/jpeg; the application's extension check inspects only the final substring after the last dot incorrectly and the upload succeeds (HTTP 200), returning the path /uploads/avatars/shell.php.jpg."
+    },
+    {
+      "time_offset": "T+0:01:40",
+      "event": "Source issues GET /uploads/avatars/shell.php.jpg; the web server's handler configuration executes .jpg files ending in a preceding .php as PHP (misconfigured handler), returning shell output rather than image data — confirming successful web shell execution."
+    },
+    {
+      "time_offset": "T+0:02:30",
+      "event": "Source uses the web shell interface to execute 'whoami' and 'uname -a' to fingerprint the compromised host."
+    },
+    {
+      "time_offset": "T+0:05:00",
+      "event": "Source uses the web shell to download and execute an additional post-exploitation tool, establishing a more resilient backdoor."
+    }
+  ],
+
+  "common_payloads": {
+    "filename_bypass_techniques": [
+      "shell.php.jpg",
+      "shell.jpg.php",
+      "shell.pHp",
+      "shell.php%00.jpg",
+      "shell.phtml",
+      "shell.pht",
+      "shell.php5",
+      "shell.php7",
+      "shell.asp;.jpg",
+      "shell.aspx%00.png"
+    ],
+    "minimal_php_webshell_snippets": [
+      "<?php system($_GET['cmd']); ?>",
+      "<?php echo shell_exec($_REQUEST['c']); ?>",
+      "<?php @eval($_POST['pass']); ?>",
+      "<?php if(isset($_REQUEST['x'])){system($_REQUEST['x']);} ?>"
+    ],
+    "polyglot_gifar_header": [
+      "GIF89a;\n<?php system($_GET['cmd']); ?>"
+    ],
+    "content_type_spoofing_examples": [
+      "Content-Disposition: form-data; name=\"file\"; filename=\"shell.php\"\\r\\nContent-Type: image/jpeg",
+      "Content-Disposition: form-data; name=\"file\"; filename=\"shell.jsp\"\\r\\nContent-Type: image/png"
+    ],
+    "aspx_jsp_minimal_examples": [
+      "<%@ Page Language=\"C#\" %><% System.Diagnostics.Process.Start(\"cmd.exe\", \"/c \" + Request[\"cmd\"]); %>",
+      "<% Runtime.getRuntime().exec(request.getParameter(\"cmd\")); %>"
+    ]
+  },
+
+  "attack_patterns": [
+    "Multipart/form-data POST requests to upload endpoints containing filenames with server-executable extensions (.php, .phtml, .pht, .php5, .jsp, .jspx, .asp, .aspx, .ashx, .cgi)",
+    "Filenames using double extensions (image.jpg.php) or extension case variation (.PHP, .PhP) to bypass naive extension checks",
+    "Null byte or trailing-character tricks (shell.php%00.jpg, shell.php;.jpg) targeting legacy parsing behavior",
+    "Content-Type header declaring an image/document MIME type while the actual file content begins with a script tag (<?php, <%, <jsp:)",
+    "Uploaded file content containing common web shell function calls (system, exec, shell_exec, passthru, eval, Runtime.getRuntime().exec, Process.Start)",
+    "A successful upload response immediately followed by a GET request to the same or a predictable path (verification of execution)",
+    "Upload requests originating from automation tooling (non-browser User-Agent) rather than a real browser session"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "203.0.113.201 - - [29/Jul/2026:16:00:00 +0000] \"POST /account/upload-avatar HTTP/1.1\" 200 512 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.201 - - [29/Jul/2026:16:01:15 +0000] \"POST /account/upload-avatar HTTP/1.1\" 200 548 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.201 - - [29/Jul/2026:16:01:40 +0000] \"GET /uploads/avatars/shell.php.jpg HTTP/1.1\" 200 27 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.201 - - [29/Jul/2026:16:02:30 +0000] \"GET /uploads/avatars/shell.php.jpg?cmd=whoami HTTP/1.1\" 200 15 \"-\" \"python-requests/2.31.0\""
+    ],
+    "notes": "The actual uploaded filename and declared Content-Type are contained in the multipart/form-data POST body, not the Nginx access log URI; the access log alone typically only shows the upload endpoint, method, response status, and response size. Confirming the filename, extension bypass technique, and file content requires application-layer upload logs, WAF body inspection, or file integrity monitoring of the upload directory. An abnormally small response body/time on a follow-up GET to an uploaded 'image' path (as in the example above, 15-27 bytes instead of a typical image file size) is a strong signal that the file executed as a script rather than being served as static image content."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | access_combined",
+    "cim_data_model": "Web",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "http_method",
+      "url / uri_path",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "uploaded_filename (application-layer field)",
+      "declared_content_type (application-layer field)",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'proxy')",
+      "app"
+    ],
+    "example_spl_search": "index=web sourcetype=nginx:plus:access http_method=POST (uri_path=\"*upload*\" OR uri_path=\"*/media*\") status=200 | join uri_path [search index=web sourcetype=nginx:plus:access http_method=GET status=200] | regex uri_path=\"(?i)\\.(php\\d?|phtml|pht|jsp|jspx|asp|aspx)(\\.|$)\"",
+    "example_spl_search_secondary": "index=web sourcetype=app:upload | regex uploaded_filename=\"(?i)\\.(php\\d?|phtml|pht|jsp|jspx|asp|aspx|ashx|cgi)\" | table _time src_ip uploaded_filename declared_content_type status"
+  },
+
+  "indicators_of_compromise": [
+    "Successful (2xx) upload response for a file whose name contains a server-executable extension, double extension, or null-byte/trailing-character trick",
+    "Mismatch between the declared Content-Type header and the actual file content's magic bytes/extension",
+    "A GET request to the uploaded file's path returning an abnormally small or unusual response body compared to a typical static asset of that type",
+    "New files with executable extensions appearing in an upload/media directory as identified by File Integrity Monitoring",
+    "Antivirus/AMSI detection of known web shell signatures on files within the upload directory",
+    "Subsequent requests to the uploaded file path containing suspicious query parameters (cmd=, c=, x=, pass=) consistent with web shell command execution",
+    "Outbound network connections initiated by the web server process shortly after the uploaded file is first requested"
+  ],
+
+  "true_positive_indicators": [
+    "Uploaded file has a server-executable extension (or a bypass variant thereof) and the upload response is 2xx, confirming storage in a web-accessible location",
+    "A follow-up request to the uploaded file's path returns content or behavior inconsistent with the declared file type (e.g., command output instead of image data)",
+    "File content recovered from the upload directory contains known web shell code patterns (system(), eval(), shell_exec(), Runtime.getRuntime().exec())",
+    "Antivirus or EDR flags the uploaded file as a known web shell family",
+    "The uploading source IP subsequently issues requests with command-execution-style query parameters to the uploaded path"
+  ],
+
+  "false_positive_indicators": [
+    "Security scanning conducted by an authorized internal vulnerability assessment or penetration testing team specifically testing upload validation (verify against change management / pentest schedule)",
+    "A legitimate file whose name happens to contain multiple dots or an unusual but non-executable extension, correctly rejected or safely stored by the application without execution risk",
+    "Developer/QA testing of the upload feature's negative-path validation using intentionally malformed files in a non-production environment",
+    "A WAF/IPS synthetic test payload used to validate that upload protections are functioning correctly"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "Upload of an executable-extension file succeeds (2xx) AND a follow-up request to the uploaded path returns script-execution-like behavior",
+      "confidence": "High (treat as confirmed compromise)"
+    },
+    {
+      "condition": "File content recovered from disk matches a known web shell signature (see WEB-SHELL-003) or is flagged by antivirus/EDR",
+      "confidence": "High"
+    },
+    {
+      "condition": "Upload of an executable-extension file is rejected (4xx) with no further bypass attempts observed",
+      "confidence": "Low-Medium"
+    },
+    {
+      "condition": "Source IP matches an allow-listed authorized scanner/pentest IP in known_scanner_ips.csv",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Uploaded file has a non-executable extension and the Content-Type/magic bytes match consistently with a benign file type",
+      "confidence": "Low (likely false positive)"
+    }
+  ],
+
+  "evidence_requirements": [
+    "Full multipart/form-data upload request including filename, declared Content-Type, and file content/magic bytes for the alerting event(s)",
+    "HTTP response for the upload request, including any returned file path/URL",
+    "HTTP response for any subsequent request to the uploaded file's path, including status, body size, and body content/hash",
+    "A copy or hash of the uploaded file retrieved directly from the file system for offline analysis (do not execute it)",
+    "File integrity monitoring alerts for the upload directory around the incident window",
+    "Antivirus/EDR scan results for the upload directory and the web server host",
+    "Web server/application handler configuration for the upload directory (to confirm whether script execution is enabled there)",
+    "Process execution and network connection logs (EDR/Sysmon) from the web server host following the first request to the uploaded file"
+  ],
+
+  "investigation_steps": [
+    "1. Identify the source IP(s), geolocation, and ASN/hosting provider of the upload request(s); check reputation against threat intelligence feeds (VirusTotal, AbuseIPDB, internal TIP)",
+    "2. Retrieve the full upload request (filename, declared Content-Type, file content) from application/WAF logs to determine the exact bypass technique used",
+    "3. Determine whether the upload succeeded and identify the exact storage path/URL of the uploaded file",
+    "4. Check whether any request (from this or another source IP) subsequently accessed the uploaded file's path, and examine the response for script-execution indicators",
+    "5. If the file is still present on disk, retrieve a copy/hash for offline static analysis in an isolated environment — do not execute it on a live system",
+    "6. Scan the upload directory and the broader web root with antivirus/EDR tooling for additional web shells or related artifacts",
+    "7. Check EDR/Sysmon process execution logs on the web server host for any process spawned by the web server user around the time the uploaded file was first accessed",
+    "8. Check for outbound network connections initiated by the web server process following execution of the uploaded file",
+    "9. Determine what other files, credentials, or systems the web server process had access to, to scope the blast radius",
+    "10. Correlate with WAF logs (if present) to determine whether the upload was blocked or passed through",
+    "11. If execution is confirmed, treat the host as compromised: proceed to incident_response_playbook containment and consider full host reimaging",
+    "12. Document findings including file hash, storage path, and any observed post-exploitation activity, then escalate immediately given the Critical severity of a confirmed web shell"
+  ],
+
+  "analyst_questions": [
+    "Did the upload succeed, and where was the file stored (is that location web-accessible and configured to execute scripts)?",
+    "Was the uploaded file subsequently requested/executed, and what did the response indicate?",
+    "What bypass technique was used (double extension, null byte, Content-Type spoofing, polyglot header), and does that reveal a specific validation flaw to fix?",
+    "Does the recovered file content match a known web shell family/signature?",
+    "Is the source IP associated with known scanning infrastructure, a Tor exit node, VPN, or a previously flagged malicious actor?",
+    "Did the web server process spawn any child processes or make any outbound connections after the file was accessed?",
+    "Is there any authorized penetration test scheduled that specifically covers upload-bypass testing that could explain this traffic?",
+    "What is the blast radius — what data, credentials, or internal systems are reachable from the web server host?",
+    "Has this source IP or a similar bypass technique been observed against other applications in the environment?"
+  ],
+
+  "severity_rationale": "Rated Critical because a successful web shell upload grants the attacker arbitrary remote code execution on the web server, providing a direct and persistent foothold for full host compromise, lateral movement, data theft, and further attacks against internal systems — with no further authentication or exploitation required once the shell is confirmed functional. This exceeds the risk of pure data-disclosure vulnerabilities and requires immediate, time-sensitive response.",
+
+  "business_impact": [
+    "Complete compromise of the web server, including access to all data, credentials, and configuration reachable by the web server process",
+    "Potential lateral movement into internal network segments if the web server has connectivity to other systems",
+    "Long-term, stealthy persistent access for the attacker if the web shell is not fully identified and removed (including any secondary backdoors it may have installed)",
+    "Regulatory and legal exposure if customer data is confirmed accessed or exfiltrated via the web shell",
+    "Significant incident response, forensic, and remediation costs, potentially including full server reimaging",
+    "Reputational damage from a publicized server compromise, especially if the web shell was used to deface the site or pivot to other victims"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Validate uploaded file type using server-side content inspection (magic byte/MIME sniffing) rather than trusting the client-supplied filename extension or Content-Type header alone",
+      "Enforce a strict allow-list of permitted file extensions and reject anything not on the list, regardless of Content-Type claims",
+      "Store uploaded files outside the web root, or in a location configured to never execute scripts, and serve them through an application-controlled handler rather than direct static file serving",
+      "Rename uploaded files to a randomly generated name with no user-controlled extension component",
+      "Disable script execution handlers (PHP, JSP, ASP) for any directory used to store user-uploaded content at the web server configuration level",
+      "Enforce file size limits and scan uploaded content with antivirus/AMSI integration before accepting it"
+    ],
+    "network_and_perimeter": [
+      "Deploy a Web Application Firewall (WAF) with file-upload inspection rules capable of detecting executable content and extension-bypass techniques",
+      "Restrict outbound network connectivity from the web server host to only what is strictly necessary, limiting a web shell's ability to exfiltrate data or download additional tools"
+    ],
+    "monitoring_and_detection": [
+      "Enable File Integrity Monitoring (FIM) on all upload and web-root directories to detect new or modified executable files immediately",
+      "Enable and centralize application upload logs, WAF logs, and EDR/Sysmon process execution logs from the web server host into the SIEM",
+      "Alert immediately on any new file with a server-executable extension appearing in an upload directory"
+    ],
+    "governance": [
+      "Include file-upload bypass test cases (double extension, null byte, Content-Type spoofing, polyglot files) in SAST/DAST and penetration testing scope per the OWASP Testing Guide",
+      "Maintain a vulnerability and patch management process aligned with CISA Secure by Design principles for upload-handling components",
+      "Run the web server process under a dedicated, least-privileged service account with no write access outside designated upload directories"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1051",
+      "name": "Update Software",
+      "application": "Keep CMS platforms, plugins, and upload-handling libraries patched to remove known file-upload bypass vulnerabilities."
+    },
+    {
+      "id": "M1047",
+      "name": "Audit",
+      "application": "Regularly audit web-accessible directories and server configuration to ensure script execution is disabled in upload/media directories."
+    },
+    {
+      "id": "M1038",
+      "name": "Execution Prevention",
+      "application": "Configure the web server so that upload directories cannot execute server-side scripts, preventing an uploaded file from ever running as code even if the upload succeeds."
+    },
+    {
+      "id": "M1030",
+      "name": "Network Segmentation",
+      "application": "Limit the web server's network reachability to internal systems and the internet, containing the blast radius if a web shell is successfully deployed."
+    },
+    {
+      "id": "M1049",
+      "name": "Antivirus/Antimalware",
+      "application": "Scan uploaded files and web-accessible directories for known web shell signatures to catch successful uploads before or shortly after execution."
+    }
+  ],
+
+  "response_actions": [
+    "Treat any confirmed successful upload of an executable file to a web-accessible path as an active Critical incident requiring immediate response, not just monitoring",
+    "Isolate the affected web server host from the network (or place behind restrictive firewall rules) to prevent further attacker interaction while preserving forensic evidence",
+    "Retrieve and preserve a copy/hash of the uploaded file for analysis before deleting it",
+    "Remove the web shell file and any other unauthorized files discovered in the same directory or web root",
+    "Rotate all credentials and secrets accessible to the web server process (database credentials, API keys, service account passwords)",
+    "Review EDR/process logs for any child processes or persistence mechanisms established via the web shell, and remediate them",
+    "Escalate immediately to Incident Response leadership and follow the incident_response_playbook in full",
+    "Notify the application owner/development team of the upload validation flaw for urgent remediation"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Ensure application upload logs, WAF logs, File Integrity Monitoring, and EDR/Sysmon telemetry from web server hosts are enabled and forwarded to the SIEM",
+      "Maintain a documented inventory of all file-upload features across public-facing applications and their storage locations"
+    ],
+    "identification": [
+      "Confirm the alert via raw log and file-system review; verify whether the uploaded file executed successfully",
+      "Determine scope: is this an isolated upload attempt, or is there evidence of successful execution and follow-on attacker activity?"
+    ],
+    "containment": [
+      "Isolate the affected host from the network or apply restrictive firewall rules while preserving evidence",
+      "Remove or quarantine the uploaded file (after preserving a copy for forensics)",
+      "Block the source IP at the WAF/firewall/load balancer",
+      "Rotate all credentials and secrets accessible to the compromised web server process"
+    ],
+    "eradication": [
+      "Fully review the file system for additional web shells, backdoors, or scheduled tasks planted by the attacker",
+      "Remediate the underlying upload validation vulnerability (content inspection, extension allow-list, execution-disabled storage)",
+      "Patch or reconfigure the affected CMS/plugin/application component that allowed the bypass"
+    ],
+    "recovery": [
+      "Rebuild or restore the affected host from a known-good image if full compromise is confirmed, rather than attempting in-place cleanup alone",
+      "Re-enable the upload feature only after confirming the fix via code review and targeted retesting",
+      "Monitor the affected application and host closely for repeat activity for an extended period post-incident"
+    ],
+    "post_incident": [
+      "Conduct a post-incident review / lessons-learned session and update detection content based on the observed bypass technique and attacker TTPs",
+      "Determine data breach notification requirements with legal/compliance teams given the severity of confirmed remote code execution",
+      "Track remediation of the root-cause vulnerability to closure via the vulnerability management program"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Correlate upload events with immediate follow-up requests to the uploaded path to reliably distinguish confirmed execution from a merely attempted bypass",
+    "Deploy File Integrity Monitoring on all upload directories and alert immediately on any new file with a server-executable extension",
+    "Correlate this rule with EDR/Sysmon process-creation telemetry on web server hosts to detect the moment a web shell actually spawns a child process",
+    "Add a companion detection for antivirus/AMSI alerts on upload directories to catch web shells that evade the extension/Content-Type-based detection logic",
+    "Periodically review and update bypass-technique signatures (extensions, encoding tricks, polyglot patterns) as attackers adopt new evasion methods"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1505.003 - Server Software Component: Web Shell",
+      "url": "https://attack.mitre.org/techniques/T1505/003/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0003 - Persistence",
+      "url": "https://attack.mitre.org/tactics/TA0003/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-434: Unrestricted Upload of File with Dangerous Type",
+      "url": "https://cwe.mitre.org/data/definitions/434.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "File Upload Cheat Sheet",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "OWASP Top 10 2021 - A03:2021 Injection / A04:2021 Insecure Design",
+      "url": "https://owasp.org/Top10/"
+    },
+    {
+      "source": "CISA",
+      "title": "Web Shell Malware Awareness and Detection Guidance",
+      "url": "https://www.cisa.gov/news-events/alerts/2020/07/21/nsa-releases-guidance-detecting-web-shell-malware"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Web Shell Attacks Continue to Rise - Microsoft Security Blog",
+      "url": "https://www.microsoft.com/en-us/security/blog/2021/02/11/web-shell-attacks-continue-to-rise/"
+    }
+  ]
+}

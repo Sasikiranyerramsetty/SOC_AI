@@ -1,0 +1,536 @@
+{
+  "rule_metadata": {
+    "rule_id": "WEB-WP-001",
+    "rule_name": "WordPress Vulnerability Scanning and Exploitation Attempt",
+    "description": "Detects reconnaissance and exploitation activity specifically targeting WordPress installations, including WPScan-style enumeration of core version/plugins/themes/users, xmlrpc.php abuse (brute-force amplification and pingback-based SSRF/DDoS), and exploitation attempts against known vulnerable plugins and themes.",
+    "category": "Web Application Attack",
+    "severity": "High",
+    "confidence": "Medium-High",
+    "data_source": "Nginx Access Logs",
+    "additional_data_sources": [
+      "WordPress application logs / debug.log",
+      "Web Application Firewall (WAF) logs",
+      "PHP-FPM logs",
+      "File integrity monitoring (FIM) logs on wp-content"
+    ],
+    "status": "active",
+    "version": "1.0",
+    "author": "SOC Detection Engineering",
+    "creation_date": "2026-07-29",
+    "last_updated": "2026-07-29"
+  },
+
+  "dashboard": {
+    "widget_title": "WordPress Scanning and Exploitation Attempts",
+    "severity_color": "orange",
+    "primary_stat": "count of distinct source IPs triggering WEB-WP-001 per 24h",
+    "secondary_stats": [
+      "count of requests to xmlrpc.php with multicall bodies",
+      "count of requests enumerating wp-content/plugins/* and wp-content/themes/*",
+      "count of author-ID enumeration requests (?author=1, 2, 3...)",
+      "count of known offensive tool user agents (WPScan)"
+    ],
+    "recommended_visualizations": [
+      "Time chart: WordPress attack alert volume over last 24h/7d",
+      "Top 10 table: source_ip, targeted_path, count, status",
+      "Geo map: source IP geolocation for WordPress scanning/exploitation",
+      "Bar chart: attack category distribution (recon/xmlrpc-abuse/plugin-exploit/user-enum)"
+    ],
+    "suggested_spl": "index=web sourcetype=nginx:plus:access (uri_path=\"/xmlrpc.php\" OR uri_path=\"*/wp-content/plugins/*\" OR http_user_agent=\"*WPScan*\") | timechart span=1h count by src_ip",
+    "drill_down_fields": ["src_ip", "uri_path", "uri_query", "status", "http_user_agent"]
+  },
+
+  "ai_context": {
+    "purpose": "Guidance for the AI model on how to reason about alerts matched to this rule when assisting a SOC analyst.",
+    "reasoning_priorities": [
+      "Separate the three distinct WordPress-specific abuse categories this rule covers — version/plugin/theme fingerprinting recon, xmlrpc.php abuse (brute-force amplification or pingback SSRF/DDoS), and direct exploitation of a known CVE in a specific plugin/theme — since each has a different remediation path",
+      "For xmlrpc.php activity, distinguish a system.multicall body used for password-guessing amplification from a pingback.ping body used for SSRF/DDoS reflection, since the response and impact differ",
+      "Cross-reference any identified plugin/theme name and version against known CVEs before concluding exploitation is credible",
+      "Always check for an authorized scanning/pentest exception before recommending escalation",
+      "Prefer citing specific fields (src_ip, uri_path, targeted plugin/theme, status, http_user_agent) from the actual event over generic statements",
+      "When evidence is incomplete, explicitly state what additional log/data source is needed (see evidence_requirements) rather than guessing"
+    ],
+    "output_expectations": [
+      "State a verdict (true positive / false positive / needs more data) with a confidence level",
+      "Reference the relevant MITRE technique (T1190, with T1595.002 for the vulnerability-scanning phase) and tactic (TA0001/TA0043) in the explanation",
+      "Recommend the next concrete investigation_steps or response_actions rather than only describing the attack theoretically, and explicitly flag if a plugin/theme with a known critical CVE was targeted"
+    ]
+  },
+
+  "llm_context": "This document describes detection rule WEB-WP-001, which fires on WordPress-specific attack activity against public-facing WordPress sites. It covers three related but distinct abuse patterns: (1) reconnaissance/fingerprinting — enumerating the WordPress core version, installed plugins/themes (via requests to wp-content/plugins/*/readme.txt or plugin asset paths), and valid usernames (via ?author=1,2,3... ID enumeration on the front end or the wp-json/wp/v2/users REST API) — commonly performed with the WPScan tool; (2) xmlrpc.php abuse, where the XML-RPC endpoint's system.multicall method is used to attempt hundreds of password guesses in a single HTTP request (brute-force amplification, bypassing simple per-request rate limits) or the pingback.ping method is abused for SSRF and reflected/amplified DDoS against third-party targets; and (3) direct exploitation of a known CVE in a specific outdated plugin or theme once its name and version have been fingerprinted. It maps to MITRE ATT&CK T1190 (Exploit Public-Facing Application, Initial Access/TA0001) for the exploitation phase and T1595.002 (Active Scanning: Vulnerability Scanning, Reconnaissance/TA0043) for the fingerprinting phase. When an analyst or AI system reviews an alert matched to this rule, the key task is to identify which of the three sub-patterns occurred, and if a specific plugin/theme was fingerprinted or targeted, to check it against known CVE databases to assess real exploitability. Use the investigation_steps, analyst_questions, and response_actions sections to drive the next actions.",
+
+  "mitre_attack": {
+    "tactic": {
+      "id": "TA0001",
+      "name": "Initial Access",
+      "description": "The adversary is trying to get into your network. Initial Access consists of techniques that use various entry vectors to gain their first foothold within a network."
+    },
+    "technique": {
+      "id": "T1190",
+      "name": "Exploit Public-Facing Application",
+      "description": "Adversaries may attempt to exploit a weakness in an Internet-facing computer or program using software, data, or commands in order to cause unintended or unanticipated behavior. The weakness in the system can be a bug, a glitch, or a design vulnerability. These applications are often websites, but can include databases (like SQL), standard services (like SMB or SSH), network device administration and management protocols, and any other applications with Internet-accessible open sockets.",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    "related_techniques": [
+      {
+        "id": "T1595.002",
+        "name": "Active Scanning: Vulnerability Scanning",
+        "relevance": "WPScan-style fingerprinting of the WordPress core version, plugins, and themes is a form of vulnerability scanning specifically targeting a known CMS platform to identify exploitable, outdated components."
+      },
+      {
+        "id": "T1110.003",
+        "name": "Brute Force: Password Spraying",
+        "relevance": "xmlrpc.php's system.multicall method is frequently abused to submit hundreds of username/password combinations in a single HTTP request, functioning as a brute-force amplification technique against wp-login.php authentication."
+      },
+      {
+        "id": "T1499.004",
+        "name": "Endpoint Denial of Service: Application or System Exploitation",
+        "relevance": "xmlrpc.php's pingback.ping method can be abused to force the WordPress server to send outbound requests to third-party targets, enabling SSRF and reflected/amplified denial-of-service attacks that implicate the compromised site as the source."
+      },
+      {
+        "id": "T1505.003",
+        "name": "Server Software Component: Web Shell",
+        "relevance": "Successful exploitation of a vulnerable plugin/theme (e.g., an arbitrary file upload flaw) is frequently used to deploy a web shell for persistent access."
+      }
+    ],
+    "cwe_mapping": [
+      {
+        "id": "CWE-918",
+        "name": "Server-Side Request Forgery (SSRF)"
+      },
+      {
+        "id": "CWE-307",
+        "name": "Improper Restriction of Excessive Authentication Attempts"
+      },
+      {
+        "id": "CWE-1104",
+        "name": "Use of Unmaintained Third Party Components"
+      }
+    ]
+  },
+
+  "splunk_detection": {
+    "correlation_search_name": "WEB-WP-001 - WordPress Scanning/Exploitation Detected",
+    "search": "index=web sourcetype=nginx:plus:access (uri_path=\"/xmlrpc.php\" OR uri_path=\"*/wp-content/plugins/*\" OR uri_path=\"*/wp-content/themes/*\" OR uri_path=\"*/wp-json/wp/v2/users*\" OR uri_query=\"*author=*\" OR http_user_agent=\"*WPScan*\") | eval technique=\"T1190\" | stats count min(_time) as first_seen max(_time) as last_seen values(uri_path) as targeted_paths values(http_user_agent) as user_agents by src_ip | where count >= 1",
+    "schedule": "*/5 * * * * (every 5 minutes)",
+    "earliest_latest": "earliest=-5m latest=now",
+    "throttling": "Suppress duplicate alerts for the same src_ip + uri_path combination for 30 minutes",
+    "alert_action": "Notable event in Splunk ES; severity mapped to High; assign to SOC Tier 1 queue",
+    "risk_score_contribution": 70,
+    "required_lookups": ["known_scanner_ips.csv (allow-list of authorized pentest/scanner source IPs)", "wp_vulnerable_plugins.csv (curated list of plugin/theme slugs with known critical CVEs and affected version ranges)"]
+  },
+
+  "attack_description": "WordPress powers a very large share of public websites, making it a high-value, well-documented target for automated attack tooling. Attackers commonly begin by fingerprinting the exact WordPress core version and every installed plugin/theme (each of which carries its own independent vulnerability history), then either exploit a specific known CVE in an outdated component, abuse the legacy xmlrpc.php XML-RPC API for authentication brute-force amplification or SSRF/DDoS pingback abuse, or enumerate valid usernames via predictable author-ID URLs or the REST API to feed a subsequent credential attack.",
+
+  "attack_objective": [
+    "Fingerprint the exact WordPress core, plugin, and theme versions in use to identify components with known, exploitable CVEs",
+    "Enumerate valid WordPress usernames to focus a subsequent password-guessing or spraying campaign",
+    "Abuse xmlrpc.php's system.multicall method to attempt many password guesses in a single HTTP request, bypassing naive per-request rate limiting on wp-login.php",
+    "Abuse xmlrpc.php's pingback.ping method to force the site to send SSRF requests to internal/third-party targets, or to participate as a reflector in a distributed denial-of-service attack",
+    "Exploit a specific known vulnerability (arbitrary file upload, SQL injection, authentication bypass, RCE) in an outdated plugin or theme once identified",
+    "Deploy a web shell or gain administrative access to the WordPress admin panel (wp-admin) following successful exploitation"
+  ],
+
+  "attacker_behavior": {
+    "summary": "Attackers typically run an automated WordPress-specific scanner to fingerprint the installation, then either pivot to xmlrpc.php abuse, targeted exploitation of an identified vulnerable component, or username-focused brute forcing based on what the scan reveals.",
+    "typical_sequence": [
+      "Automated scanning with WPScan (or similar) requests /wp-includes/js/wp-emoji-release.min.js, the readme.html, and meta generator tags to confirm the exact WordPress core version",
+      "Scanner enumerates installed plugins and themes by requesting known asset paths (/wp-content/plugins/<slug>/readme.txt, /wp-content/themes/<slug>/style.css) across a large plugin/theme slug wordlist",
+      "Scanner enumerates valid usernames via predictable author archive URLs (/?author=1, /?author=2, ...) which redirect to /author/<username>/, or via the wp-json/wp/v2/users REST API endpoint",
+      "If xmlrpc.php is enabled, attacker submits a system.multicall XML-RPC request bundling hundreds of wp.getUsersBlogs login attempts with different username/password pairs in one HTTP request",
+      "Alternatively, attacker submits a pingback.ping XML-RPC request instructing the site to send an HTTP request to an attacker-chosen URL (internal IP for SSRF, or a third-party victim for DDoS reflection)",
+      "Once a specific outdated plugin/theme is confirmed via fingerprinting, attacker retrieves and runs a public exploit (from Exploit-DB, Metasploit, or a vendor security advisory) targeting that specific CVE",
+      "Following successful exploitation, attacker typically deploys a web shell into wp-content/uploads/ or a plugin directory (see WEB-SHELL-001/003), or creates a new administrator user directly if the vulnerability grants that capability"
+    ],
+    "tooling_commonly_observed": [
+      "WPScan (distinctive User-Agent 'WPScan v3.x' unless customized)",
+      "wpscan_hunter / custom WordPress fingerprinting scripts",
+      "Metasploit WordPress exploit modules",
+      "Custom Python/requests scripts for xmlrpc.php multicall brute forcing",
+      "curl/Postman manually crafting XML-RPC pingback requests"
+    ]
+  },
+
+  "attack_lifecycle": [
+    {
+      "stage": "Reconnaissance",
+      "detail": "Attacker fingerprints the WordPress core version, installed plugins/themes, and valid usernames using automated scanning tools."
+    },
+    {
+      "stage": "Weaponization",
+      "detail": "Attacker selects a specific exploit matched to an identified vulnerable plugin/theme version, or prepares an xmlrpc.php multicall/pingback payload."
+    },
+    {
+      "stage": "Delivery",
+      "detail": "Exploit payloads or XML-RPC requests are delivered via HTTP to the vulnerable plugin/theme endpoint or to xmlrpc.php."
+    },
+    {
+      "stage": "Exploitation",
+      "detail": "The vulnerable component processes the malicious input, resulting in unauthorized data access, file upload, SQL injection, or authentication bypass; or xmlrpc.php executes the amplified brute-force/SSRF request as designed."
+    },
+    {
+      "stage": "Installation",
+      "detail": "Following successful exploitation, the attacker typically installs a web shell in wp-content/uploads/ or a plugin directory, or creates a new WordPress administrator account for persistent access."
+    },
+    {
+      "stage": "Command and Control",
+      "detail": "The installed web shell or the newly created administrator account provides an ongoing access channel back to the attacker."
+    },
+    {
+      "stage": "Actions on Objectives",
+      "detail": "Site defacement, data theft (customer/user database), SEO spam injection, malware distribution to site visitors, or use of the compromised site as infrastructure for further attacks (SSRF pivot, DDoS reflector, phishing host)."
+    }
+  ],
+
+  "attack_timeline": [
+    {
+      "time_offset": "T+0:00:00",
+      "event": "Source IP 198.51.100.240 sends a request with User-Agent 'WPScan v3.8.25' to / and /wp-login.php, retrieving meta generator tags and confirming WordPress 6.2.1 is in use."
+    },
+    {
+      "time_offset": "T+0:00:20",
+      "event": "Source enumerates plugins via sequential requests to /wp-content/plugins/<slug>/readme.txt against a large plugin slug wordlist, identifying 'vulnerable-form-plugin' version 2.1.0 as installed."
+    },
+    {
+      "time_offset": "T+0:01:10",
+      "event": "Source cross-references 'vulnerable-form-plugin' 2.1.0 against a public CVE database and confirms it is affected by an unauthenticated arbitrary file upload vulnerability."
+    },
+    {
+      "time_offset": "T+0:02:00",
+      "event": "Source submits a crafted multipart upload request to the plugin's vulnerable AJAX action, successfully placing a PHP web shell in wp-content/uploads/2026/07/wp-cache-config.php."
+    },
+    {
+      "time_offset": "T+0:02:45",
+      "event": "Source requests the uploaded file directly, confirming code execution (see WEB-SHELL-001/002 for follow-on behavior)."
+    },
+    {
+      "time_offset": "T+0:10:00",
+      "event": "Separately, source IP 203.0.113.88 sends a POST to /xmlrpc.php with a system.multicall body bundling 500 wp.getUsersBlogs calls with different username/password combinations, attempting brute-force amplification against wp-login.php authentication."
+    }
+  ],
+
+  "common_payloads": {
+    "core_version_fingerprinting": [
+      "GET /readme.html",
+      "GET /wp-includes/js/wp-emoji-release.min.js?ver=6.2.1",
+      "GET / (inspecting <meta name=\"generator\" content=\"WordPress 6.2.1\">)"
+    ],
+    "plugin_theme_enumeration": [
+      "GET /wp-content/plugins/akismet/readme.txt",
+      "GET /wp-content/plugins/vulnerable-form-plugin/readme.txt",
+      "GET /wp-content/themes/twentytwentythree/style.css"
+    ],
+    "user_enumeration": [
+      "GET /?author=1",
+      "GET /?author=2",
+      "GET /wp-json/wp/v2/users",
+      "GET /wp-json/wp/v2/users/1"
+    ],
+    "xmlrpc_multicall_bruteforce_body": [
+      "<?xml version=\"1.0\"?><methodCall><methodName>system.multicall</methodName><params><param><value><array><data><value><struct><member><name>methodName</name><value>wp.getUsersBlogs</value></member><member><name>params</name><value><array><data><value>admin</value><value>Password123!</value></data></array></value></member></struct></value>... (repeated hundreds of times per request) ...</data></array></value></param></params></methodCall>"
+    ],
+    "xmlrpc_pingback_ssrf_body": [
+      "<?xml version=\"1.0\"?><methodCall><methodName>pingback.ping</methodName><params><param><value><string>http://internal-service.local:8080/admin</string></value></param><param><value><string>http://victimsite.example.com/blog-post</string></value></param></params></methodCall>"
+    ],
+    "known_plugin_exploit_indicators": [
+      "POST /wp-admin/admin-ajax.php?action=<vulnerable_plugin_ajax_action> with an oversized or unvalidated file parameter",
+      "GET /wp-content/plugins/<slug>/<vulnerable_file>.php?<injection_parameter>=..."
+    ]
+  },
+
+  "attack_patterns": [
+    "Sequential requests to /wp-content/plugins/<slug>/readme.txt or /wp-content/themes/<slug>/style.css across a large slug wordlist from a single source IP",
+    "Requests to /readme.html, /wp-includes/js/wp-emoji-release.min.js, or the homepage specifically to extract version-identifying strings",
+    "Sequential /?author=N requests or requests to /wp-json/wp/v2/users to enumerate valid usernames",
+    "POST requests to /xmlrpc.php with an XML body containing system.multicall and multiple wp.getUsersBlogs entries (brute-force amplification)",
+    "POST requests to /xmlrpc.php with an XML body containing pingback.ping and a non-blog-post target URL, especially an internal/private IP address (SSRF) or a third-party domain unrelated to the site's own content (DDoS reflection)",
+    "Requests to a specific plugin/theme's file path combined with parameters or a file upload matching a documented CVE's proof-of-concept",
+    "Known scanner User-Agent (WPScan) present in requests",
+    "A successful exploitation request followed shortly by a request to a new file in wp-content/uploads/ (web shell deployment) or a new administrator account appearing in the WordPress users table"
+  ],
+
+  "expected_nginx_logs": {
+    "log_format_reference": "combined log format: $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\"",
+    "sample_entries": [
+      "198.51.100.240 - - [29/Jul/2026:09:00:00 +0000] \"GET / HTTP/1.1\" 200 18432 \"-\" \"WPScan v3.8.25\"",
+      "198.51.100.240 - - [29/Jul/2026:09:00:20 +0000] \"GET /wp-content/plugins/vulnerable-form-plugin/readme.txt HTTP/1.1\" 200 2103 \"-\" \"WPScan v3.8.25\"",
+      "198.51.100.240 - - [29/Jul/2026:09:02:00 +0000] \"POST /wp-admin/admin-ajax.php?action=vfp_upload HTTP/1.1\" 200 158 \"-\" \"python-requests/2.31.0\"",
+      "198.51.100.240 - - [29/Jul/2026:09:02:45 +0000] \"GET /wp-content/uploads/2026/07/wp-cache-config.php HTTP/1.1\" 200 27 \"-\" \"python-requests/2.31.0\"",
+      "203.0.113.88 - - [29/Jul/2026:09:10:00 +0000] \"POST /xmlrpc.php HTTP/1.1\" 200 48211 \"-\" \"python-requests/2.31.0\""
+    ],
+    "notes": "The full XML-RPC method name and parameters (system.multicall vs. pingback.ping, and the specific target URL for pingback) are contained in the POST body, not visible in the Nginx access log URI; correlate with WAF or application-layer body logging to distinguish brute-force amplification from SSRF/DDoS pingback abuse. An unusually large response size on a single /xmlrpc.php POST (as shown above, 48KB) is a strong proxy signal for a system.multicall request bundling many operations."
+  },
+
+  "expected_splunk_fields": {
+    "sourcetype": "nginx:plus:access | access_combined | app:wordpress",
+    "cim_data_model": "Web",
+    "key_fields": [
+      "src_ip / src",
+      "dest_ip / dest",
+      "http_method",
+      "url / uri_path",
+      "uri_query",
+      "status / http_status_code",
+      "bytes_out / bytes",
+      "http_user_agent",
+      "xmlrpc_method_name (application-layer field: system.multicall | pingback.ping)",
+      "_time",
+      "sourcetype",
+      "index (typically 'web' or 'proxy')"
+    ],
+    "example_spl_search": "index=web sourcetype=nginx:plus:access (uri_path=\"*/wp-content/plugins/*\" OR uri_path=\"*/wp-content/themes/*\") uri_path=\"*readme*\" OR uri_path=\"*style.css\" | stats count dc(uri_path) as distinct_components by src_ip | where distinct_components>20",
+    "example_spl_search_secondary": "index=web sourcetype=nginx:plus:access uri_path=\"/xmlrpc.php\" http_method=POST | stats count avg(bytes) as avg_size max(bytes) as max_size by src_ip | where max_size>10000"
+  },
+
+  "indicators_of_compromise": [
+    "Known scanner User-Agent (WPScan) present in requests to a WordPress site",
+    "High volume of sequential requests to distinct plugin/theme readme/asset paths from a single source IP (fingerprinting sweep)",
+    "Sequential /?author=N requests or repeated wp-json/wp/v2/users requests from a single source IP",
+    "Large POST request bodies/response sizes to /xmlrpc.php consistent with a system.multicall bundling many operations",
+    "POST requests to /xmlrpc.php with a pingback.ping target URL pointing to an internal/private IP range or an unrelated third-party domain",
+    "A confirmed vulnerable plugin/theme (per wp_vulnerable_plugins.csv) actively requested with parameters matching a known CVE's exploitation pattern",
+    "New, unexpected PHP files appearing in wp-content/uploads/ shortly after a plugin-targeted request",
+    "New WordPress administrator user accounts created outside of normal change management processes"
+  ],
+
+  "true_positive_indicators": [
+    "Known offensive scanning tool User-Agent (WPScan) combined with a broad sweep across dozens of plugin/theme paths",
+    "A fingerprinted plugin/theme version is confirmed present in wp_vulnerable_plugins.csv with a matching known critical CVE",
+    "xmlrpc.php POST body confirmed (via body logging) to contain a system.multicall with more login attempts than any legitimate client would submit, or a pingback.ping targeting a non-content URL",
+    "Successful exploitation request against a known-vulnerable plugin/theme endpoint is immediately followed by a new file appearing in wp-content/uploads/ or a new administrator account",
+    "Source IP has no legitimate business reason to enumerate every installed plugin/theme or every author ID on the site"
+  ],
+
+  "false_positive_indicators": [
+    "Security scanning conducted by an authorized internal vulnerability assessment or penetration testing team, or the site owner's own periodic WPScan audit (verify against change management / pentest schedule)",
+    "A legitimate WordPress-to-WordPress pingback notification triggered by a genuine third-party blog linking to a real post on the site (verify the pingback target corresponds to an actual published post, not an internal/unrelated URL)",
+    "SEO/monitoring tools or uptime services that legitimately check the WordPress version/readme file as part of approved site auditing",
+    "A single, low-volume /?author=1 request from normal user browsing behavior (as opposed to a rapid sequential sweep across many author IDs)",
+    "Developers or QA testers exercising xmlrpc.php functionality (e.g., a legitimate mobile blogging app using the XML-RPC API) from a known internal/trusted source"
+  ],
+
+  "confidence_rules": [
+    {
+      "condition": "Known scanner User-Agent (WPScan) present AND broad sweep across many plugin/theme/author paths",
+      "confidence": "High"
+    },
+    {
+      "condition": "Fingerprinted plugin/theme version matches a known critical CVE in wp_vulnerable_plugins.csv AND a subsequent request matches that CVE's exploitation pattern",
+      "confidence": "High"
+    },
+    {
+      "condition": "xmlrpc.php POST body confirmed to contain a system.multicall bundling many login attempts, or a pingback.ping targeting an internal IP or unrelated third-party domain",
+      "confidence": "High"
+    },
+    {
+      "condition": "Single, low-volume request to a plugin readme or a single /?author=1 request with no follow-up sweep",
+      "confidence": "Low-Medium"
+    },
+    {
+      "condition": "Source IP matches an allow-listed authorized scanner/pentest IP in known_scanner_ips.csv",
+      "confidence": "Low (likely false positive)"
+    },
+    {
+      "condition": "Pingback target URL corresponds to a genuine, existing post on the site itself (legitimate pingback notification)",
+      "confidence": "Low (likely false positive)"
+    }
+  ],
+
+  "evidence_requirements": [
+    "Full list of paths requested by the source IP during the alerting window, with status codes",
+    "Full xmlrpc.php POST request body (requires WAF/application-layer body logging) to distinguish system.multicall brute-force from pingback.ping SSRF/DDoS abuse",
+    "Source IP reputation/threat intel lookup result",
+    "Confirmed installed plugin/theme versions on the affected site, cross-referenced against wp_vulnerable_plugins.csv and public CVE databases",
+    "WAF log entry (if a WAF is deployed) showing whether the requests were blocked, allowed, or rate-limited",
+    "File integrity monitoring alerts for wp-content/uploads/ and plugin/theme directories around the incident window",
+    "WordPress user table audit (any new administrator accounts created) around the incident window"
+  ],
+
+  "investigation_steps": [
+    "1. Identify the source IP(s), geolocation, and ASN/hosting provider of the request(s); check reputation against threat intelligence feeds (VirusTotal, AbuseIPDB, internal TIP)",
+    "2. Determine which of the three sub-patterns occurred: fingerprinting/recon, xmlrpc.php abuse, or direct plugin/theme exploitation",
+    "3. For fingerprinting: determine which plugins/themes and usernames were successfully enumerated",
+    "4. For xmlrpc.php: retrieve the full POST body (via WAF/application logs) to confirm whether it was a system.multicall brute-force attempt or a pingback.ping SSRF/DDoS attempt, and if pingback, examine the target URL",
+    "5. For plugin/theme exploitation: confirm the exact plugin/theme name and version installed on the site, and cross-reference against wp_vulnerable_plugins.csv and public CVE databases to assess real exploitability",
+    "6. Check whether the exploitation attempt succeeded by examining the HTTP response and any subsequent requests to newly created files in wp-content/uploads/",
+    "7. Review the WordPress users table for any new or modified administrator accounts created around the incident window",
+    "8. Correlate with WAF logs (if present) to determine whether the requests were blocked or passed through",
+    "9. If a web shell is suspected to have been deployed, proceed to WEB-SHELL-001/002/003 investigation guidance",
+    "10. Check whether the site's outbound requests (from xmlrpc.php pingback abuse) impacted any internal systems (SSRF) or contributed to a DDoS against a third party (reputational/legal concern)",
+    "11. Document findings including fingerprinted components, exploitation attempts, and any confirmed compromise, then escalate per severity"
+  ],
+
+  "analyst_questions": [
+    "Which specific plugin/theme versions were fingerprinted, and do any have known critical CVEs matching the observed follow-up requests?",
+    "Was the xmlrpc.php activity a system.multicall brute-force attempt, a pingback.ping SSRF/DDoS attempt, or a legitimate XML-RPC client use case?",
+    "If pingback abuse occurred, what was the target URL, and could it indicate SSRF against an internal system or the site's use as a DDoS reflector against a third party?",
+    "Did the exploitation attempt succeed, and is there evidence of a newly deployed web shell or newly created administrator account?",
+    "Is the source IP associated with known scanning infrastructure, a Tor exit node, VPN, or a previously flagged malicious actor?",
+    "Was the request blocked by a WAF, or did it reach the WordPress application unimpeded?",
+    "Is there any authorized penetration test, bug bounty, or vulnerability scan scheduled that could explain this traffic?",
+    "Is xmlrpc.php required for any legitimate functionality on this site (e.g., a mobile app or Jetpack), or can it be disabled entirely to eliminate this attack surface?"
+  ],
+
+  "severity_rationale": "Rated High because WordPress core, plugin, and theme vulnerabilities are extremely well-documented and frequently exploited at scale by automated tooling, and successful exploitation commonly leads directly to arbitrary file upload/RCE (web shell deployment) or full administrative takeover of the site; xmlrpc.php abuse additionally carries the risk of the site being used as unwitting infrastructure for SSRF against internal systems or as a DDoS reflector against third parties, creating both security and reputational/legal exposure.",
+
+  "business_impact": [
+    "Full compromise of the WordPress site via a known plugin/theme vulnerability, potentially including customer data theft, defacement, or malware distribution to site visitors",
+    "Reputational and potential legal exposure if the site's xmlrpc.php pingback functionality is abused to participate in a DDoS attack against a third party",
+    "SSRF risk if pingback.ping is used to probe or attack internal systems reachable from the web server's network position",
+    "Increased account takeover risk if xmlrpc.php brute-force amplification succeeds in guessing valid administrator credentials",
+    "SEO and reputational damage from spam content injection or search engine blacklisting following a successful compromise",
+    "Operational disruption and incident response costs associated with cleaning up a compromised WordPress installation, including third-party plugin/theme vulnerabilities outside the organization's direct code control"
+  ],
+
+  "recommended_mitigations": {
+    "secure_development": [
+      "Keep WordPress core, all installed plugins, and all themes updated to the latest patched versions at all times",
+      "Remove any installed but unused plugins/themes entirely rather than leaving them deactivated (deactivated components can still be directly requested and exploited in some cases)",
+      "Disable xmlrpc.php entirely if no legitimate functionality (mobile apps, Jetpack, pingback/trackback) depends on it",
+      "If xmlrpc.php must remain enabled, disable the pingback.ping and system.multicall methods specifically via a plugin or code-level filter while preserving other needed functionality",
+      "Disable the REST API user enumeration endpoint (wp-json/wp/v2/users) for unauthenticated requests, and disable author-archive-based username disclosure"
+    ],
+    "network_and_perimeter": [
+      "Deploy a WordPress-aware Web Application Firewall (e.g., Wordfence, Sucuri, or a general WAF with WordPress-specific rule sets) to block known exploit patterns and scanner signatures",
+      "Rate-limit or block requests to xmlrpc.php at the reverse proxy/WAF layer, or restrict access to known legitimate client IP ranges",
+      "Restrict wp-admin and wp-login.php access to trusted IP ranges or require additional authentication (VPN, IP allow-listing) where feasible"
+    ],
+    "monitoring_and_detection": [
+      "Enable and centralize Nginx access logs, WAF logs, and WordPress security-plugin logs into the SIEM with sufficient retention for investigation",
+      "Alert on high-volume plugin/theme enumeration sweeps, xmlrpc.php abuse patterns, and known scanner User-Agents",
+      "Enable File Integrity Monitoring on wp-content/uploads/, wp-content/plugins/, and wp-content/themes/ to catch unauthorized file changes immediately",
+      "Monitor the WordPress users table for unexpected new administrator account creation"
+    ],
+    "governance": [
+      "Maintain a current inventory of all installed plugins/themes and their versions, cross-referenced against a vulnerability feed (e.g., WPScan Vulnerability Database) for proactive patching",
+      "Establish a patch management SLA for WordPress core and third-party components given the high frequency of newly disclosed WordPress ecosystem vulnerabilities",
+      "Conduct periodic security reviews/penetration testing of the WordPress installation, including all active plugins and themes"
+    ]
+  },
+
+  "mitre_mitigations": [
+    {
+      "id": "M1051",
+      "name": "Update Software",
+      "application": "Keep WordPress core, plugins, and themes patched promptly, since the vast majority of successful exploitation in this rule's scope targets already-disclosed CVEs in outdated components."
+    },
+    {
+      "id": "M1042",
+      "name": "Disable or Remove Feature or Program",
+      "application": "Disable xmlrpc.php entirely (or its multicall/pingback methods specifically) and remove unused plugins/themes to eliminate unnecessary attack surface."
+    },
+    {
+      "id": "M1050",
+      "name": "Exploit Protection",
+      "application": "Deploy a WordPress-aware WAF to detect and block known scanner signatures, xmlrpc.php abuse patterns, and plugin/theme exploit payloads."
+    },
+    {
+      "id": "M1030",
+      "name": "Network Segmentation",
+      "application": "Restrict outbound connectivity from the WordPress server to reduce the impact of any SSRF achieved via pingback.ping abuse."
+    },
+    {
+      "id": "M1016",
+      "name": "Vulnerability Scanning",
+      "application": "Regularly scan the WordPress installation's plugins and themes against a vulnerability database (e.g., WPScan Vulnerability Database) to identify and patch exposure before attackers do."
+    }
+  ],
+
+  "response_actions": [
+    "Immediately verify whether the source IP is an authorized scanner/pentest source before taking blocking action",
+    "Block or rate-limit the offending source IP at the WAF/firewall/load balancer if malicious intent is confirmed",
+    "If a specific vulnerable plugin/theme was fingerprinted, patch or disable it immediately, even before full investigation completes, given the well-documented exploitability of WordPress components",
+    "If xmlrpc.php abuse (multicall brute-force or pingback SSRF/DDoS) is confirmed, disable xmlrpc.php or the specific abused method immediately",
+    "If exploitation succeeded, proceed to WEB-SHELL-001/002/003 response guidance for any deployed web shell, and audit/remove any unauthorized administrator accounts",
+    "Notify the site owner/development team of the vulnerable component and the required patch/removal action",
+    "Escalate to Incident Response if confirmed data access, defacement, or use of the site for SSRF/DDoS against third parties is identified"
+  ],
+
+  "incident_response_playbook": {
+    "preparation": [
+      "Maintain a current inventory of all installed WordPress plugins/themes and their versions, checked regularly against a vulnerability feed",
+      "Ensure Nginx, WAF, and WordPress security-plugin logging are enabled, time-synchronized (NTP), and forwarded to the SIEM"
+    ],
+    "identification": [
+      "Confirm the alert via raw log review and classify the sub-pattern (recon, xmlrpc.php abuse, or plugin/theme exploitation)",
+      "Determine scope: single request vs. sustained campaign, single component vs. broad multi-plugin sweep"
+    ],
+    "containment": [
+      "Block or rate-limit the offending source IP(s) at the WAF/firewall/load balancer",
+      "Disable the vulnerable plugin/theme or xmlrpc.php/specific method immediately if actively exploited",
+      "Restrict wp-admin/wp-login.php access temporarily if a brute-force campaign is ongoing"
+    ],
+    "eradication": [
+      "Patch or remove the vulnerable plugin/theme entirely",
+      "Remove any web shells or unauthorized files discovered in wp-content/uploads/ or plugin/theme directories (see WEB-SHELL-001/003)",
+      "Remove any unauthorized administrator accounts created by the attacker",
+      "Rotate WordPress admin credentials, database credentials, and any API keys/secrets stored in wp-config.php"
+    ],
+    "recovery": [
+      "Restore the site from a known-good backup if defacement or data corruption occurred",
+      "Re-enable the patched plugin/theme only after confirming the fix via version verification and targeted retesting",
+      "Monitor the site closely for repeat activity and confirm search engine reputation/blacklist status is clean post-incident"
+    ],
+    "post_incident": [
+      "Conduct a post-incident review / lessons-learned session and update the plugin/theme inventory and patch management process",
+      "Determine data breach notification requirements with legal/compliance teams if sensitive data exposure is confirmed",
+      "Track remediation of the root-cause vulnerability (outdated component, exposed xmlrpc.php) to closure via the vulnerability management program"
+    ]
+  },
+
+  "detection_recommendations": [
+    "Maintain and regularly update wp_vulnerable_plugins.csv against the WPScan Vulnerability Database or equivalent feed for accurate real-time exploitability assessment",
+    "Correlate this rule with WAF block/allow events to reduce false positives and confirm exploitation attempts that bypassed perimeter controls",
+    "Add a companion detection for File Integrity Monitoring alerts on wp-content/uploads/ and plugin/theme directories to catch successful exploitation that results in file changes",
+    "Alert distinctly on xmlrpc.php requests with unusually large bodies/responses (multicall) versus requests naming a non-content target URL (pingback), since these require different response actions",
+    "Periodically review and update plugin/theme enumeration detection patterns as WPScan and similar tools evolve their fingerprinting wordlists"
+  ],
+
+  "references": [
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1190 - Exploit Public-Facing Application",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "T1595.002 - Active Scanning: Vulnerability Scanning",
+      "url": "https://attack.mitre.org/techniques/T1595/002/"
+    },
+    {
+      "source": "MITRE ATT&CK",
+      "title": "TA0001 - Initial Access",
+      "url": "https://attack.mitre.org/tactics/TA0001/"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-918: Server-Side Request Forgery (SSRF)",
+      "url": "https://cwe.mitre.org/data/definitions/918.html"
+    },
+    {
+      "source": "MITRE CWE",
+      "title": "CWE-1104: Use of Unmaintained Third Party Components",
+      "url": "https://cwe.mitre.org/data/definitions/1104.html"
+    },
+    {
+      "source": "OWASP",
+      "title": "OWASP Top 10 2021 - A06:2021 Vulnerable and Outdated Components",
+      "url": "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
+    },
+    {
+      "source": "WPScan",
+      "title": "WPScan WordPress Vulnerability Database",
+      "url": "https://wpscan.com/wordpress-security-scanner/"
+    },
+    {
+      "source": "CISA",
+      "title": "Secure by Design Alert: Eliminating Vulnerable Third-Party Components",
+      "url": "https://www.cisa.gov/resources-tools/resources"
+    },
+    {
+      "source": "Microsoft",
+      "title": "Security Development Lifecycle (SDL)",
+      "url": "https://www.microsoft.com/en-us/securityengineering/sdl"
+    }
+  ]
+}
