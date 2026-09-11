@@ -41,6 +41,13 @@ export class SocApiService {
     );
   }
 
+  retryInvestigation(alertId: string): Observable<InvestigationRecord> {
+    return this.http.post<InvestigationRecord>(
+      `/api/v1/investigations/${encodeURIComponent(alertId)}`,
+      {},
+    );
+  }
+
   getMitigations(ruleId: string): Observable<MitigationResponse> {
     return this.http.get<MitigationResponse>(
       `/api/v1/knowledge-base/${encodeURIComponent(ruleId)}/mitigations`,

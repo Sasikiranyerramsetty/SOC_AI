@@ -1,5 +1,5 @@
 import { CommonModule, DOCUMENT } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 
@@ -45,6 +45,8 @@ export class AppComponent implements OnInit, OnDestroy {
   private readonly api = inject(SocApiService);
   private readonly document = inject(DOCUMENT);
 
+  @ViewChild('casePanel') private casePanel?: ElementRef<HTMLElement>;
+
   readonly dashboardLimit = DASHBOARD_LIMIT;
   readonly endpoints: Array<[string, string]> = [
     ['Health', '/health'],
@@ -86,6 +88,8 @@ export class AppComponent implements OnInit, OnDestroy {
   endpointResults: Record<string, unknown> = {};
   fxEnabled = true;
   loading = true;
+  retryingAlertId: string | null = null;
+  retryAnalysisError = '';
   realtimeConnected = false;
   clickImpacts: ClickImpact[] = [];
 
@@ -505,9 +509,70 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   async selectAlert(alert: AlertRecord): Promise<void> {
+    const changedAlert = this.selectedAlertId !== alert.alert_id;
     this.selectedAlertId = alert.alert_id;
+    this.retryAnalysisError = '';
+    if (changedAlert) {
+      this.casePanel?.nativeElement.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     await this.loadSelectedInvestigation(alert);
     await this.loadMitigations(alert.rule_id);
+    if (changedAlert) {
+      this.casePanel?.nativeElement.scrollTo({ top: 0 });
+    }
+  }
+
+  isFailedAlert(alert: AlertRecord | null): boolean {
+    return this.normalize(alert?.analysis_status || '') === 'failed';
+  }
+
+  needsAnalystReview(alert: AlertRecord | null): boolean {
+    if (!alert || !this.selectedInvestigation) return false;
+    return this.normalize(this.selectedInvestigation.verdict || alert.verdict || '') === 'needs analyst review';
+  }
+
+  canRetryAnalysis(alert: AlertRecord | null): boolean {
+    return this.isFailedAlert(alert) || this.needsAnalystReview(alert);
+  }
+
+  isRetryingAlert(alert: AlertRecord | null): boolean {
+    return Boolean(alert && this.retryingAlertId === alert.alert_id);
+  }
+
+  async retryAnalysis(alert: AlertRecord): Promise<void> {
+    if (!this.canRetryAnalysis(alert) || this.retryingAlertId) return;
+
+    const alertId = alert.alert_id;
+    this.retryingAlertId = alertId;
+    this.retryAnalysisError = '';
+    this.alerts = this.alerts.map((item) =>
+      item.alert_id === alertId
+        ? { ...item, analysis_status: 'In Progress', error_message: undefined }
+        : item,
+    );
+
+    try {
+      await firstValueFrom(this.api.retryInvestigation(alertId));
+    } catch (error) {
+      const failure = error as {
+        error?: { detail?: unknown; message?: unknown } | string;
+        message?: unknown;
+        status?: number;
+      };
+      const detail =
+        typeof failure.error === 'string'
+          ? failure.error
+          : failure.error?.detail ?? failure.error?.message ?? failure.message;
+      this.retryAnalysisError =
+        typeof detail === 'string'
+          ? detail
+          : failure.status === 0
+            ? 'The backend connection was interrupted. Confirm Uvicorn is running, then retry.'
+            : 'The retry could not be completed. The latest server reason is shown above.';
+    } finally {
+      this.retryingAlertId = null;
+      await this.loadDashboard();
+    }
   }
 
   async loadSelectedInvestigation(alert: AlertRecord): Promise<void> {

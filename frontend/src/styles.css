@@ -1,3 +1,5 @@
+@import "../../app/frontend/styles.css";
+
 .status-pill.online {
   border-color: rgba(99, 255, 154, 0.42);
 }
@@ -22,6 +24,54 @@
 
 .validation-panel .action-list {
   margin-top: 12px;
+}
+
+.retry-analysis-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px;
+  border: 1px solid rgba(255, 77, 109, 0.42);
+  background:
+    linear-gradient(135deg, rgba(255, 77, 109, 0.12), rgba(252, 238, 10, 0.035)),
+    rgba(0, 0, 0, 0.3);
+}
+
+.retry-analysis-panel strong {
+  display: block;
+  margin: 5px 0 7px;
+  color: var(--text);
+}
+
+.retry-analysis-panel p:last-child,
+.retry-analysis-error {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.retry-analysis-button {
+  flex: 0 0 auto;
+  border-color: var(--cyber-yellow);
+  color: var(--cyber-yellow);
+}
+
+.ghost-button:disabled {
+  cursor: wait;
+  opacity: 0.58;
+  transform: none;
+}
+
+.retry-analysis-error {
+  margin-top: 10px;
+  color: var(--red);
+}
+
+@media (max-width: 720px) {
+  .retry-analysis-panel {
+    align-items: stretch;
+    flex-direction: column;
+  }
 }
 
 /* Cyberpunk game HUD layer for the Angular dashboard.

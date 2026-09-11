@@ -4,14 +4,26 @@ from __future__ import annotations
 
 import logging
 import time
+import warnings
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any
 
 import requests
+from urllib3.exceptions import InsecureRequestWarning
 
 from app.config.settings import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=32)
+def _warn_tls_verification_disabled(host: str) -> None:
+    logger.warning(
+        "Splunk TLS certificate verification is disabled for %s. "
+        "Use SPLUNK_CA_BUNDLE or set SPLUNK_VERIFY_SSL=true outside a trusted lab.",
+        host,
+    )
 
 
 class SplunkSearchService:
@@ -40,9 +52,13 @@ class SplunkSearchService:
 
     def _search(self, alert: dict[str, Any]) -> list[dict[str, Any]]:
         session = requests.Session()
-        verify = self.settings.splunk_verify_ssl
+        verify: bool | str = self.settings.splunk_ca_bundle or self.settings.splunk_verify_ssl
+        if verify is False:
+            _warn_tls_verification_disabled(self.settings.splunk_host)
         timeout = min(self.settings.splunk_search_timeout, 30)
-        login = session.post(
+        login = self._request(
+            session,
+            "POST",
             f"{self.settings.splunk_host}/services/auth/login",
             data={"username": self.settings.splunk_username, "password": self.settings.splunk_password, "output_mode": "json"},
             verify=verify,
@@ -54,7 +70,9 @@ class SplunkSearchService:
             raise RuntimeError("Splunk authentication returned no session key")
         headers = {"Authorization": f"Splunk {token}"}
         query, earliest, latest = self._build_query(alert)
-        create = session.post(
+        create = self._request(
+            session,
+            "POST",
             f"{self.settings.splunk_host}/services/search/jobs",
             headers=headers,
             data={"search": query, "earliest_time": earliest, "latest_time": latest, "output_mode": "json"},
@@ -67,7 +85,9 @@ class SplunkSearchService:
             raise RuntimeError("Splunk search returned no SID")
         deadline = time.monotonic() + self.settings.splunk_search_timeout
         while time.monotonic() < deadline:
-            status = session.get(
+            status = self._request(
+                session,
+                "GET",
                 f"{self.settings.splunk_host}/services/search/jobs/{sid}",
                 headers=headers,
                 params={"output_mode": "json"}, verify=verify, timeout=timeout,
@@ -79,7 +99,9 @@ class SplunkSearchService:
             time.sleep(0.5)
         else:
             raise TimeoutError("Splunk context search timed out")
-        result = session.get(
+        result = self._request(
+            session,
+            "GET",
             f"{self.settings.splunk_host}/services/search/jobs/{sid}/results",
             headers=headers,
             params={"output_mode": "json", "count": self.settings.splunk_default_limit},
@@ -88,6 +110,19 @@ class SplunkSearchService:
         )
         result.raise_for_status()
         return list(result.json().get("results") or [])
+
+    @staticmethod
+    def _request(
+        session: requests.Session,
+        method: str,
+        url: str,
+        **kwargs: Any,
+    ) -> requests.Response:
+        """Send one Splunk request without globally hiding TLS warnings."""
+        with warnings.catch_warnings():
+            if kwargs.get("verify") is False:
+                warnings.simplefilter("ignore", InsecureRequestWarning)
+            return session.request(method, url, **kwargs)
 
     def _build_query(self, alert: dict[str, Any]) -> tuple[str, int, int]:
         raw = alert.get("raw_alert") if isinstance(alert.get("raw_alert"), dict) else {}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from uuid import uuid4
@@ -46,16 +47,24 @@ class AIInvestigationService:
         alert = self.alerts.get(alert_id)
         if not alert:
             raise InvestigationError(f"Alert {alert_id} was not found")
+        if str(alert.get("analysis_status", "")).strip().lower() == "in progress":
+            raise InvestigationError(f"Investigation for alert {alert_id} is already in progress")
         knowledge = self.knowledge.get_by_rule_id(str(alert.get("rule_id", "")))
         if not knowledge:
             raise InvestigationError(f"Knowledge base rule {alert.get('rule_id')} was not found")
 
-        self.alerts.update(alert_id, {"analysis_status": "In Progress", "updated_at": utc_now()})
+        updated_alert = self.alerts.update(alert_id, {
+            "analysis_status": "In Progress",
+            "error_message": None,
+            "updated_at": utc_now(),
+        })
+        if updated_alert:
+            alert = updated_alert
         try:
             stored_logs = self.logs.list_for_alert(alert_id)
-            splunk_logs = self.splunk.search_context(alert)
+            splunk_logs = await asyncio.to_thread(self.splunk.search_context, alert)
             prompt = self.prompts.build(alert, stored_logs, splunk_logs, knowledge)
-            candidate = self.llm.generate_json(prompt)
+            candidate = await asyncio.to_thread(self.llm.generate_json, prompt)
             missing = sorted(self.REQUIRED_FIELDS - candidate.keys())
             if missing:
                 raise InvestigationError(f"Gemini response is missing required fields: {', '.join(missing)}")
@@ -65,6 +74,7 @@ class AIInvestigationService:
                 "investigation_id": str(uuid4()),
                 "alert_id": alert_id,
                 "rule_id": alert["rule_id"],
+                "llm_model": self.llm.last_model or self.llm.settings.gemini_model,
                 **result,
                 "raw_llm_response": candidate,
                 "status": "Completed",
@@ -77,12 +87,14 @@ class AIInvestigationService:
                 for key in (
                     "verdict", "confidence_score", "confidence_level", "ai_verdict",
                     "ai_confidence_score", "policy_verdict", "policy_confidence_score",
-                    "guardrail_adjusted", "guardrail_reason", "soc_validation",
+                    "activity_disposition", "attack_outcome", "guardrail_adjusted",
+                    "guardrail_reason", "soc_validation",
                 )
                 if key in document
             }
             alert_update.update({
                 "analysis_status": "Completed",
+                "error_message": None,
                 "investigation_id": document["investigation_id"],
                 "updated_at": now,
             })

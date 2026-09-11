@@ -20,6 +20,8 @@ export interface AlertRecord {
   ai_confidence_score?: number;
   policy_verdict?: string;
   policy_confidence_score?: number;
+  activity_disposition?: string;
+  attack_outcome?: string;
   guardrail_adjusted?: boolean;
   guardrail_reason?: string;
   soc_validation?: SocValidation;
@@ -41,6 +43,7 @@ export interface InvestigationRecord {
   investigation_id: string;
   alert_id: string;
   rule_id: string;
+  llm_model?: string;
   summary?: string;
   verdict?: string;
   confidence_score?: number;
@@ -51,6 +54,8 @@ export interface InvestigationRecord {
   policy_verdict?: string;
   policy_confidence_score?: number;
   policy_confidence_level?: string;
+  activity_disposition?: string;
+  attack_outcome?: string;
   guardrail_adjusted?: boolean;
   guardrail_reason?: string;
   soc_validation?: SocValidation;
@@ -103,6 +108,7 @@ export interface SocValidation {
   policy_verdict?: string;
   policy_confidence_score?: number;
   policy_confidence_level?: string;
+  decision_source?: 'deterministic_policy' | 'ai_validated';
   reasons?: string[];
   features?: SocValidationFeatures;
 }
@@ -114,8 +120,10 @@ export interface SocValidationFeatures {
   attempts?: number;
   status_codes?: number[];
   has_direct_attack_payload?: boolean;
+  has_structured_attack_behavior?: boolean;
   has_sensitive_endpoint?: boolean;
-  has_strong_benign_evidence?: boolean;
+  has_authorization_evidence?: boolean;
+  has_simulation_marker?: boolean;
 }
 
 export interface EndpointTelemetry {

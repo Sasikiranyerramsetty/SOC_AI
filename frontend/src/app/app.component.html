@@ -313,7 +313,7 @@
       </div>
     </section>
 
-    <aside class="panel detail-panel case-panel">
+    <aside #casePanel class="panel detail-panel case-panel">
       <div class="section-head compact">
         <div>
           <p class="eyebrow">Selected Alert Case File</p>
@@ -390,21 +390,66 @@
               <strong>{{ aiVerdict }}</strong>
             </div>
             <div>
-              <span class="label">Policy verdict</span>
+              <span class="label">Validated verdict</span>
               <strong>{{ policyVerdict }}</strong>
             </div>
             <div>
               <span class="label">Validator</span>
               <strong>{{ guardrailAdjusted ? 'Adjusted AI result' : 'Accepted' }}</strong>
             </div>
+            <div>
+              <span class="label">Activity disposition</span>
+              <strong>{{ selectedInvestigation.activity_disposition || 'Undetermined' }}</strong>
+            </div>
+            <div>
+              <span class="label">Attack outcome</span>
+              <strong>{{ selectedInvestigation.attack_outcome || 'Not established' }}</strong>
+            </div>
+          </div>
+
+          <div *ngIf="needsAnalystReview(selectedAlert)" class="retry-analysis-panel">
+            <div>
+              <p class="eyebrow">Re-evaluate this decision</p>
+              <strong>The validator now accepts supported, confident AI verdicts.</strong>
+              <p>Run the saved evidence through the corrected analysis and validation policy.</p>
+            </div>
+            <button
+              type="button"
+              class="ghost-button retry-analysis-button"
+              [disabled]="isRetryingAlert(selectedAlert)"
+              (click)="retryAnalysis(selectedAlert)"
+            >
+              {{ isRetryingAlert(selectedAlert) ? 'Re-analysing…' : 'Re-analyse Alert' }}
+            </button>
           </div>
 
           <ng-template #noInvestigationYet>
-            <div class="detail-summary">
-              Investigation is not completed yet for this alert. This case file will update
-              automatically when the background analysis finishes.
+            <div *ngIf="isFailedAlert(selectedAlert); else investigationPending" class="retry-analysis-panel">
+              <div>
+                <p class="eyebrow">Analysis interrupted</p>
+                <strong>The alert and its evidence are safe.</strong>
+                <p>
+                  {{ selectedAlert.error_message || 'The AI investigation could not be completed.' }}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="ghost-button retry-analysis-button"
+                [disabled]="isRetryingAlert(selectedAlert)"
+                (click)="retryAnalysis(selectedAlert)"
+              >
+                {{ isRetryingAlert(selectedAlert) ? 'Retrying analysis…' : 'Retry Analysis' }}
+              </button>
             </div>
+            <ng-template #investigationPending>
+              <div class="detail-summary">
+                {{ isRetryingAlert(selectedAlert)
+                  ? 'Retry is in progress. Gemini is analysing the stored alert evidence now.'
+                  : 'Investigation is not completed yet for this alert. This case file will update automatically when the background analysis finishes.' }}
+              </div>
+            </ng-template>
           </ng-template>
+          <p *ngIf="retryAnalysisError" class="retry-analysis-error">{{ retryAnalysisError }}</p>
         </div>
 
         <div *ngIf="selectedInvestigation" class="case-section">
@@ -436,7 +481,7 @@
                 <small>{{ aiConfidence }} confidence</small>
               </div>
               <div>
-                <span class="label">Policy verdict</span>
+                <span class="label">Validated verdict</span>
                 <strong>{{ policyVerdict }}</strong>
                 <small>{{ policyConfidence }} confidence</small>
               </div>
